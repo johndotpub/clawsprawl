@@ -57,6 +57,7 @@ export const BOOTSTRAP_CONFIG = {
   EVENT_BATCH_DEBOUNCE_MS: 500,
   MAX_EVENTS: 200,
   STALE_CHECK_INTERVAL_MS: 5_000,
+  SSE_REOPEN_DELAY_MS: 5_000,
   PUBLIC_DASHBOARD_API_URL: "/api/public/dashboard.json",
   PRIVATE_DASHBOARD_API_URL: "/api/private/dashboard.json",
   PUBLIC_EVENTS_API_URL: "/api/public/events",
@@ -307,6 +308,8 @@ export function initGatewayDashboard(
   const elements = queryElements();
   let enabledFilters = new Set<string>(EVENT_BUCKETS);
   let fetchInFlight = false;
+  let refreshPending = false;
+  const sseReopenTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
   let staleTimer: ReturnType<typeof setInterval> | null = null;
   let eventDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -394,6 +397,8 @@ export function initGatewayDashboard(
       clearTimeout(eventDebounceTimer);
       eventDebounceTimer = null;
     }
+    for (const timer of sseReopenTimers.values()) clearTimeout(timer);
+    sseReopenTimers.clear();
     if (publicEventSource) {
       publicEventSource.close();
       publicEventSource = null;
@@ -412,6 +417,16 @@ export function initGatewayDashboard(
     if (elements.privateViewLockEl)
       elements.privateViewLockEl.removeEventListener("click", onLockClick);
   });
+
+  // Lives across renders so unchanged panels skip the innerHTML rewrite
+  // (it was re-created per render, so the check never hit).
+  const panelCache = new Map<string, string>();
+  const setPanelHtml = (el: HTMLElement, html: string, cacheKey: string): void => {
+    if (panelCache.get(cacheKey) === html) return;
+    panelCache.set(cacheKey, html);
+    // pi-lens-ignore: ast-grep:no-inner-html, ts-xss-dom-sink
+    el.innerHTML = html;
+  };
 
   const renderState = (state: DashboardState): void => {
     setText(elements.stateEl, state.connectionState);
@@ -440,48 +455,22 @@ export function initGatewayDashboard(
       elements.eventListEl.innerHTML = renderEventRows(state, enabledFilters);
     }
 
-    const panelCache = new Map<string, string>();
-
-    const safeSetInnerHTML = (
-      el: HTMLElement | null,
-      html: string,
-      cacheKey: string,
-    ): void => {
-      if (!el) return;
-      const prev = panelCache.get(cacheKey);
-      if (prev === html) return;
-      panelCache.set(cacheKey, html);
-      // pi-lens-ignore: ast-grep:no-inner-html, ts-xss-dom-sink
-      el.innerHTML = html;
-    };
-
-    for (const panel of PUBLIC_DASHBOARD_PANELS) {
-      const el = elements[panel.key];
-      if (el) {
-        try {
-          safeSetInnerHTML(
-            el as HTMLElement,
-            PANEL_RENDERERS[panel.key](state),
-            panel.key,
-          );
-        } catch (err) {
-          console.error(`Panel ${panel.key} render failed:`, err);
-          (el as HTMLElement).innerHTML =
-            '<li class="text-red-400">Panel render error</li>';
-        }
+    const panels = privateViewEnabled
+      ? [...PUBLIC_DASHBOARD_PANELS, ...PRIVATE_DASHBOARD_PANELS]
+      : PUBLIC_DASHBOARD_PANELS;
+    for (const panel of panels) {
+      const el = elements[panel.key] as HTMLElement | null;
+      if (!el) continue;
+      let html: string;
+      try {
+        html = PANEL_RENDERERS[panel.key](state);
+      } catch (err) {
+        // Isolate failures per panel so one bad payload cannot abort the
+        // rest of renderState (counters, stale badge, other panels).
+        console.error(`Panel ${panel.key} render failed:`, err);
+        html = '<li class="text-red-400">Panel render error</li>';
       }
-    }
-
-    if (privateViewEnabled) {
-      for (const panel of PRIVATE_DASHBOARD_PANELS) {
-        const el = elements[panel.key];
-        if (el)
-          safeSetInnerHTML(
-            el as HTMLElement,
-            PANEL_RENDERERS[panel.key](state),
-            panel.key,
-          );
-      }
+      setPanelHtml(el, html, panel.key);
     }
 
     setText(elements.reconnectCountEl, String(state.reconnectCount));
@@ -620,25 +609,29 @@ export function initGatewayDashboard(
   }
 
   async function fetchDashboard(): Promise<void> {
-    if (fetchInFlight) return;
+    if (fetchInFlight) {
+      // Coalesce: a refresh requested mid-fetch (SSE snapshot-updated, event
+      // debounce) re-runs once afterwards instead of being dropped.
+      refreshPending = true;
+      return;
+    }
     fetchInFlight = true;
 
     try {
-      const publicData = await fetchSnapshot(publicDashboardApiUrl);
-      if (publicData) {
-        applySnapshotToStore(store, publicData);
-      }
+      // The private snapshot is a superset of the public one, so apply exactly
+      // one. Applying public first nulled every private field and re-rendered,
+      // flashing private panels empty on every refresh (and leaving them empty
+      // if the private fetch then failed).
+      const data = privateViewEnabled
+        ? await fetchSnapshot(privateDashboardApiUrl, () => {
+            window.location.reload();
+          })
+        : await fetchSnapshot(publicDashboardApiUrl);
+      if (!data) return;
 
-      if (privateViewEnabled) {
-        const privateData = await fetchSnapshot(privateDashboardApiUrl, () => {
-          window.location.reload();
-        });
-        if (privateData) {
-          applySnapshotToStore(store, privateData, store.getSnapshot());
-        }
-      }
-
-      store.markSnapshotSuccess();
+      // Freshness comes from the server's stale/lastSuccessfulSnapshotAt; the
+      // client must not stamp its own fetch time over a stale gateway snapshot.
+      applySnapshotToStore(store, data, store.getSnapshot());
       const panelCount = computePanelCount(privateViewEnabled);
       setText(
         elements.messageEl,
@@ -655,7 +648,31 @@ export function initGatewayDashboard(
       );
     } finally {
       fetchInFlight = false;
+      if (refreshPending) {
+        refreshPending = false;
+        void fetchDashboard();
+      }
     }
+  }
+
+  /**
+   * EventSource retries network drops by itself, but a non-200 or wrong
+   * content-type response (e.g. a proxy 502 during an SSR restart) closes it
+   * for good. Reopen after a delay so live updates survive server restarts.
+   */
+  function reopenWhenClosed(source: EventSource, reopen: () => void, name: string): void {
+    source.onerror = () => {
+      if (source.readyState !== EventSource.CLOSED) return;
+      console.warn(`[clawsprawl] ${name} SSE closed — reopening.`);
+      if (sseReopenTimers.has(name)) return;
+      sseReopenTimers.set(
+        name,
+        setTimeout(() => {
+          sseReopenTimers.delete(name);
+          reopen();
+        }, BOOTSTRAP_CONFIG.SSE_REOPEN_DELAY_MS),
+      );
+    };
   }
 
   function connectPublicSSE(): void {
@@ -664,11 +681,7 @@ export function initGatewayDashboard(
     publicEventSource.addEventListener("snapshot-updated", () => {
       void fetchDashboard();
     });
-    publicEventSource.onerror = () => {
-      console.warn(
-        "[clawsprawl] public SSE connection error — will auto-reconnect.",
-      );
-    };
+    reopenWhenClosed(publicEventSource, connectPublicSSE, "public");
   }
 
   function connectPrivateSSE(): void {
@@ -696,11 +709,7 @@ export function initGatewayDashboard(
     privateEventSource.addEventListener("snapshot-updated", () => {
       void fetchDashboard();
     });
-    privateEventSource.onerror = () => {
-      console.warn(
-        "[clawsprawl] private SSE connection error — will auto-reconnect.",
-      );
-    };
+    reopenWhenClosed(privateEventSource, connectPrivateSSE, "private");
   }
 
   async function unlockPrivateView(token: string): Promise<void> {

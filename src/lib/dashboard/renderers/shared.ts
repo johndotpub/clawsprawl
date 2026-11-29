@@ -32,7 +32,9 @@ export function muted(text: string): string { return span('text-terminal-muted',
 
 /** Render a semantic status badge chip. */
 export function badge(status: 'ok' | 'error' | 'warn' | 'muted', text: string): string {
-  return `<span class="status-badge status-${status}" role="status">${text}</span>`;
+  // Text is often a raw gateway string (task/session/audit status), so escape
+  // it like every other chip helper.
+  return `<span class="status-badge status-${status}" role="status">${escapeHtml(text)}</span>`;
 }
 
 /** Wrap row children in the canonical dashboard row container. */
@@ -51,9 +53,13 @@ export function emptyRow(message: string): string {
   return `<li class="text-terminal-muted">${escapeHtml(message)}</li>`;
 }
 
-/** Extract a display timestamp from event payload/sequence. */
-export function extractTimestamp(payload: Record<string, unknown>, seq: unknown): string {
-  const tsValue = payload.ts ?? seq;
+/**
+ * Display time for an event: the gateway's `payload.ts`, else the client
+ * receive time. Never the frame `seq`, which is a counter, not epoch ms
+ * (it rendered as 1970).
+ */
+export function extractTimestamp(payload: Record<string, unknown>, receivedAt?: number): string {
+  const tsValue = typeof payload.ts === 'number' ? payload.ts : receivedAt;
   return typeof tsValue === 'number' ? new Date(tsValue).toLocaleTimeString() : 'now';
 }
 
@@ -71,18 +77,20 @@ export function truncate(value: string, maxLen: number): string {
   return value.length > maxLen ? value.slice(0, maxLen) + '…' : value;
 }
 
-/** Format epoch-ms to a compact relative age string. */
+/**
+ * Format epoch-ms as a compact relative string: `5m ago` for the past,
+ * `in 5m` for the future (next cron wake, quota reset). Sub-second future
+ * skew (server clock slightly ahead) reads `just now`.
+ */
 export function formatAge(epochMs: number): string {
   const deltaMs = Date.now() - epochMs;
-  if (deltaMs < 0) return 'just now';
-  const seconds = Math.floor(deltaMs / 1000);
-  if (seconds < 60) return `${seconds}s ago`;
+  if (deltaMs < 0 && deltaMs > -1000) return 'just now';
+  const seconds = Math.floor(Math.abs(deltaMs) / 1000);
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  const span =
+    seconds < 60 ? `${seconds}s` : minutes < 60 ? `${minutes}m` : hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+  return deltaMs >= 0 ? `${span} ago` : `in ${span}`;
 }
 
 /** Format context-window token counts for model rows. */
