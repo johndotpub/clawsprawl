@@ -21,7 +21,12 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4321',
+    // `--ignore-lock` keeps the server in the foreground. Since astro 7.4,
+    // `astro dev` auto-detects AI-agent shells and detaches into the
+    // background, so Playwright saw its child exit and aborted with
+    // "Process from config.webServer exited early". It also skips the dev
+    // lock file, so a stray background server cannot block the test run.
+    command: 'npm run dev -- --host 127.0.0.1 --port 4321 --ignore-lock',
     port: 4321,
     // Reuse is a convenience for local test runs, but it silently breaks the
     // docs:screenshots capture: that script runs two passes with different

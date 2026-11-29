@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
+## [Unreleased]
+
+### Security
+
+- **Cleared two moderate production advisories that had re-broken the audit gate on `main`.** `astro` 7.4.2 → 7.4.13 (GHSA-mh32-jxcr-mh9f, XSS via attribute injection in dynamic tag names; GHSA-r3h5-4585-7x3w) and `@astrojs/node` 11.1.9 → 11.1.14 (GHSA-r3h5-4585-7x3w, image endpoint could read a case-variant sibling of the output directory). `npm audit --omit=dev --audit-level=moderate` is back to **0 vulnerabilities**, unblocking `lint-and-test` and `npm-audit` on every PR.
+- **Cleared the transitive dev-tree `minimatch` advisory** (GHSA-g3hv-75wg-m249) via the eslint / typescript-eslint bumps. The full-tree `dependency-audit` is also at **0**.
+
+### Changed — Dependencies
+
+- Production: `@tailwindcss/vite` and `tailwindcss` 4.3.3 → 4.3.5.
+- Dev: `vitest` and `@vitest/coverage-v8` 5.0.5 → 5.1.2 (moved together; coverage-v8 peers on the exact vitest version), `@playwright/test` 1.64.1 → 1.65.1, `eslint` 10.13.0 → 10.16.0, `@typescript-eslint/*` 8.72.1 → 8.74.0, `@types/node` 26.6.5 → 26.6.11.
+- Container: `chainguard/node` base image digest `efa14a4` → `aaf2e52` (all four stages).
+- CI: `github/codeql-action` and `docker/login-action` to their latest SHA-pinned v4 releases.
+- Retired seven Dependabot PRs (#135, #136, #138, #139, #141, #142, #143) in a single merge. The npm ones all rewrote `package-lock.json` and would have conflicted with each other one by one.
+
+### Fixed
+
+- **e2e under AI-agent shells.** From astro 7.4 on, `astro dev` detects agent environments and detaches into the background, so Playwright's `webServer` saw its child exit and aborted ("Process from config.webServer exited early"). The Playwright command now passes `--ignore-lock`, which keeps the server in the foreground and skips the dev lock file. GitHub Actions was never affected; agent-driven runs (the Standard Development Loop in `AGENTS.md`) were.
+
 ## [0.67.0 «The Unfreeze»] - 2026-10-28
 
 _First properly tagged release since 0.42.69. Two things were true at once: the OpenClaw 2026.9 migration was finished and passing, but `main` had been unable to run CI since 2026-09-14. This release breaks that deadlock, retires the entire Dependabot backlog in a single merge, and restores the production audit gate to zero._
