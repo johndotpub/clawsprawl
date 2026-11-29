@@ -345,6 +345,18 @@ describe('initGatewayDashboard', () => {
     expect(privateHtml()).toEqual(before);
   });
 
+  it('never leaves a panel on its loading skeleton when its output is unchanged', async () => {
+    installGlobals(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(makeSnapshot('connected')), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+
+    for (const panel of PUBLIC_DASHBOARD_PANELS) {
+      expect(elements.get(panel.id)?.innerHTML, panel.id).not.toContain('skeleton-row');
+    }
+  });
+
   it('keeps the server stale flag instead of stamping the fetch as fresh', async () => {
     installGlobals(false);
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
