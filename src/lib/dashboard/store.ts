@@ -386,14 +386,20 @@ export class DashboardStore {
 
   /** Push a single event to the front of the ring buffer. */
   pushEvent(event: EventFrame): void {
+    this.insertEvent(event);
+    this.update({ events: this.getOrderedEvents() });
+  }
+
+  /** Ring-buffer insert shared by pushEvent/pushEvents; stamps receive time. */
+  private insertEvent(event: EventFrame): void {
+    const stamped = { ...event, receivedAt: event.receivedAt ?? Date.now() };
     if (this.eventCount < this.maxEvents) {
-      this.eventBuffer.push(event);
+      this.eventBuffer.push(stamped);
       this.eventCount += 1;
     } else {
-      this.eventBuffer[this.eventHead] = event;
+      this.eventBuffer[this.eventHead] = stamped;
       this.eventHead = (this.eventHead + 1) % this.maxEvents;
     }
-    this.update({ events: this.getOrderedEvents() });
   }
 
   /** Push multiple events to the front of the ring buffer (no-op for empty array). */
@@ -402,13 +408,7 @@ export class DashboardStore {
       return;
     }
     for (let i = events.length - 1; i >= 0; i--) {
-      if (this.eventCount < this.maxEvents) {
-        this.eventBuffer.push(events[i]);
-        this.eventCount += 1;
-      } else {
-        this.eventBuffer[this.eventHead] = events[i];
-        this.eventHead = (this.eventHead + 1) % this.maxEvents;
-      }
+      this.insertEvent(events[i]);
     }
     this.update({ events: this.getOrderedEvents() });
   }
@@ -444,17 +444,19 @@ export class DashboardStore {
       patch.lastSuccessfulSnapshotAt = snapshot.lastSuccessfulSnapshotAt;
     if (snapshot.stale !== undefined) patch.stale = snapshot.stale;
     if (snapshot.reconnectCount !== undefined)
-      patch.reconnectCount = snapshot.reconnectCount;
+      patch.reconnectCount = snapshot.reconnectCount ?? 0;
     if (snapshot.errorCount !== undefined)
-      patch.errorCount = snapshot.errorCount;
+      patch.errorCount = snapshot.errorCount ?? 0;
     if (snapshot.status !== undefined) patch.status = snapshot.status;
     if (snapshot.health !== undefined) patch.health = snapshot.health;
-    if (snapshot.presence !== undefined) patch.presence = snapshot.presence;
-    if (snapshot.agents !== undefined) patch.agents = snapshot.agents;
-    if (snapshot.sessions !== undefined) patch.sessions = snapshot.sessions;
-    if (snapshot.cronJobs !== undefined) patch.cronJobs = snapshot.cronJobs;
-    if (snapshot.cronRuns !== undefined) patch.cronRuns = snapshot.cronRuns;
-    if (snapshot.models !== undefined) patch.models = snapshot.models;
+    // `undefined` = field absent (keep current). `null` = cleared: arrays fall
+    // back to [] because renderers iterate them (public snapshots send null).
+    if (snapshot.presence !== undefined) patch.presence = snapshot.presence ?? [];
+    if (snapshot.agents !== undefined) patch.agents = snapshot.agents ?? [];
+    if (snapshot.sessions !== undefined) patch.sessions = snapshot.sessions ?? [];
+    if (snapshot.cronJobs !== undefined) patch.cronJobs = snapshot.cronJobs ?? [];
+    if (snapshot.cronRuns !== undefined) patch.cronRuns = snapshot.cronRuns ?? [];
+    if (snapshot.models !== undefined) patch.models = snapshot.models ?? [];
     if (snapshot.usageCost !== undefined)
       patch.usageCost =
         snapshot.usageCost &&
