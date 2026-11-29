@@ -21,6 +21,7 @@ This repository is published with a clean-room baseline release:
 > **Note:** `0.43.0` and `0.44.0` were written into this changelog and this list but were never tagged or released. `0.67.0` is the first tagged release since `0.42.69`.
 
 - `0.67.0`: first tagged release since `0.42.69`. Restores the production and full-tree dependency audit gates to zero, retires the nine-PR Dependabot backlog in one merge, ships the OpenClaw 2026.9 catch-up, and reconciles the version history above.
+- `0.68.0`: security and correctness sweep (dependency advisories, auth rate-limit bypass, badge XSS, gateway reconnect, prod CSP), OpenClaw 2026.11.12 catch-up (`minProtocol` 4), and a redesign around a public status page. Breaking: new public JSON shape.
 
 ## Release Workflow
 
