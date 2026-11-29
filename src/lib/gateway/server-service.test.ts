@@ -243,6 +243,26 @@ describe("gateway server service initialization lifecycle", () => {
     expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main"]);
   });
 
+  it("a reconnect clears the previous gateway's health and update banner", () => {
+    const service = new GatewayServerService() as unknown as {
+      initialized: boolean;
+      refreshData: () => Promise<void>;
+      cache: { updateAvailable: unknown; health: unknown };
+      getSnapshot: () => { updateAvailable: unknown; health: unknown };
+      client: { stateListeners: Set<(state: string) => void> };
+    };
+    service.cache.updateAvailable = { currentVersion: "1", latestVersion: "2", channel: "stable" };
+    service.cache.health = { ok: true, ts: 1 };
+    const fresh = { ...HELLO_OK_FIXTURE, snapshot: { ...HELLO_OK_FIXTURE.snapshot, health: null } };
+    Object.defineProperty(service.client, "helloOk", { get: () => fresh });
+    vi.spyOn(service, "refreshData").mockResolvedValue();
+
+    service.initialized = true;
+    for (const listener of service.client.stateListeners) listener("connected");
+    expect(service.getSnapshot().updateAvailable).toBeNull();
+    expect(service.getSnapshot().health).toBeNull();
+  });
+
   it("refreshData publishes scope hints from phase-3 RPCs in the same cycle", async () => {
     const service = new GatewayServerService() as unknown as {
       refreshData: () => Promise<void>;
