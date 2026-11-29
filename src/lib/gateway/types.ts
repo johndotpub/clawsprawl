@@ -172,6 +172,8 @@ export interface PresenceEntry {
   /** Per-connection row identity (OpenClaw >= 2026.11.5). */
   connectionId?: string;
   clientId?: string;
+  /** Last activity on this specific connection (epoch ms; OpenClaw >= 2026.11.5). */
+  connectionLastActivityAt?: number;
 }
 
 /** Initial state snapshot included in the HelloOk handshake response. */
