@@ -44,6 +44,8 @@ export interface EventFrame {
   seq?: number;
   stateVersion?: StateVersion;
   _sseId?: string;
+  /** Client-local receive time (epoch ms), stamped by the dashboard store. */
+  receivedAt?: number;
 }
 
 /** Union of all wire frames. */
