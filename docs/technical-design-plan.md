@@ -293,7 +293,7 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` complete.
 - [x] Catch up protocol robustness to OpenClaw v2026.6/7 (agent-kind cap, configurable maxProtocol for v5, structured MISSING_SCOPE, v4 event buckets)
   - Acceptance: connect advertises caps; errors surface structured scope info; new events appear in Activity Feed
   - Verify: protocol/client/renderer tests
-- [x] Map now-stable private RPCs to private panel surfaces (`diagnostics.stability`, `tasks.list`, `audit.activity.list`, `sessions.usage.timeseries` — v0.42.76; `commands.list`, `tools.effective`, `tts.status`/`providers`, `last-heartbeat`, `sessions.usage.logs` remain pending)
+- [x] Map now-stable private RPCs to private panel surfaces (`diagnostics.stability`, ~~`tasks.list`~~ (retired: removed upstream in 2026.9.7), `audit.activity.list`, `sessions.usage.timeseries` — v0.42.76; `commands.list`, `tools.effective`, `tts.status`/`providers`, `last-heartbeat`, `sessions.usage.logs` remain pending)
   - Acceptance: approved methods mapped to existing or new private panel surfaces
   - Verify: unit tests + e2e coverage
 

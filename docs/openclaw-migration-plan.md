@@ -203,7 +203,7 @@ Prioritized from `docs/research/clawsprawl-project-analysis.md` §5.2 (F1–F22 
 
 | Priority | Feature | Gateway surface | Why |
 |---|---|---|---|
-| **P1** | **Task Ledger panel** | `tasks.list/get/history` (+`dismiss/retry` later) | Largest gap: `status.tasks` shows "4 active · 33 issues · 374 tracked" but resolves only counts. Operational board for a fleet. |
+| ~~P1~~ | ~~Task Ledger panel~~ | ~~`tasks.list/get/history`~~ | **Retired**: OpenClaw 2026.9.7 removed Tasks/TaskFlow (see §6a). Background-work successors are `cron.history` and `sessions.processes.list`. |
 | **P1** | **Session Usage & Cost Timeseries** | `sessions.usage`, `.timeseries`, `.logs` | Dashboard already renders cost totals; timeseries gives per-agent spend attribution — the actual decision input. |
 | **P2** | **Node Fleet panel** | `node.list/describe/pair.list`, events `node.presence*`, `node.hostStats` | Turns single-gateway view into fleet view; makes the family's multi-host topology visible. |
 | **P2** | **Gateway Stability panel** | `diagnostics.stability`, `diagnostics.lanes` | Bounded incident triage feed; complements the event ring buffer. |

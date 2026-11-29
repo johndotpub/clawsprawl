@@ -106,7 +106,7 @@ function parseGatewayScopes(value: string | undefined): string[] | undefined {
  * OpenClaw `main` tracks protocol v5 (unreleased); the dashboard ships v4 by
  * default. When a v5 release ships, set `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` to
  * negotiate v5 without a code change. Returns the integer for values >=
- * `MIN_PROTOCOL_VERSION` (3); returns `undefined` for non-numeric/empty/out-of-
+ * `MIN_PROTOCOL_VERSION`; returns `undefined` for non-numeric/empty/out-of-
  * range input, in which case the caller falls back to the compiled
  * `PROTOCOL_VERSION` via `options.maxProtocol ?? PROTOCOL_VERSION`.
  */
@@ -895,9 +895,12 @@ export class GatewayServerService {
       if (nSessions !== undefined) {
         this.cache.sessions = nSessions;
         this.cache.sessionsByAgent = countSessionsByAgent(nSessions);
-        // Snapshot rows are authoritative for run activity (`hasActiveRun`).
+        // Snapshot rows are authoritative for run activity (`hasActiveRun`);
+        // a row whose activity is unknown keeps its previous state rather
+        // than reading as idle. Keys no longer listed drop out.
+        const wasRunning = new Set(this.cache.activeRunIds);
         this.cache.activeRunIds = nSessions
-          .filter((row) => isSessionRunning(row) === true)
+          .filter((row) => isSessionRunning(row) ?? wasRunning.has(row.key))
           .map((row) => row.key);
       }
       if (nSessionDetails !== undefined)
