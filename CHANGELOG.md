@@ -19,6 +19,20 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - CI: `github/codeql-action` and `docker/login-action` to their latest SHA-pinned v4 releases.
 - Retired seven Dependabot PRs (#135, #136, #138, #139, #141, #142, #143) in a single merge. The npm ones all rewrote `package-lock.json` and would have conflicted with each other one by one.
 
+### Changed: OpenClaw 2026.9.5 → 2026.11.12 catch-up
+
+Twenty-six upstream releases reviewed; the wire protocol is still v4 and every hello-ok change is additive, so the connection never broke. Full delta: `docs/research/oc-releases-since-2026.9.4.md`; adoption table: `docs/openclaw-migration-plan.md` §6a.
+
+- **Removed the Task Ledger panel.** OpenClaw 2026.9.7 removed Tasks/TaskFlow (`tasks.*` and the `task` event), so the panel had been permanently empty.
+- **Run activity follows the per-row contract.** It now reads the nested `session` row in `sessions.changed`: `hasActiveRun` is authoritative, an exact `activeRunIds` set of `[]` proves the session idle, and `null` means unknown rather than idle. It is seeded from `sessions.list` rows on every refresh.
+- **Usage Timeseries actually loads.** `sessions.usage.timeseries` is never listed in `features.methods`, so the panel had always been empty.
+- **Protocol and connection settings match the gateway.** `minProtocol` is now 4, as the operator protocol docs require, and the connect timeout is 30 s to match the gateway's own deadline.
+- **Connected Clients are deduplicated per device.** Since 2026.11.5, presence returns one row per connection.
+- **Reconnects honor `retryAfterMs`** on retryable `UNAVAILABLE` errors (`startup-sidecars`, `gateway-suspending`).
+- **`OPERATOR_ACCESS_DENIED` logs an actionable hint** to ask an admin to grant an operator role.
+- **New upstream events have Activity Feed buckets** instead of falling into `other`.
+- **Types:** `canvasHostUrl` is replaced by `pluginSurfaceUrls`, and `server.commit`/`builtAt` are added.
+
 ### Fixed
 
 - **e2e under AI-agent shells.** From astro 7.4 on, `astro dev` detects agent environments and detaches into the background, so Playwright's `webServer` saw its child exit and aborted ("Process from config.webServer exited early"). The Playwright command now passes `--ignore-lock`, which keeps the server in the foreground and skips the dev lock file. GitHub Actions was never affected; agent-driven runs (the Standard Development Loop in `AGENTS.md`) were.

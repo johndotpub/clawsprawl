@@ -230,6 +230,25 @@ describe('dashboard adapters', () => {
     expect(summary).toHaveLength(0);
   });
 
+  it("normalizePresence collapses per-connection rows to one per device", () => {
+    const rows = normalizePresence([
+      { ts: 100, deviceId: "laptop", connectionId: "c1", host: "laptop" },
+      { ts: 300, deviceId: "laptop", connectionId: "c2", host: "laptop" },
+      { ts: 200, instanceId: "cli-1" },
+      { ts: 50, host: "legacy" },
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.deviceId === "laptop")?.connectionId).toBe("c2");
+
+    // Per-connection activity beats the row timestamp when present.
+    const byActivity = normalizePresence([
+      { ts: 500, deviceId: "phone", connectionId: "idle-tab", connectionLastActivityAt: 100 },
+      { ts: 400, deviceId: "phone", connectionId: "active-tab", connectionLastActivityAt: 900 },
+    ]);
+    expect(byActivity[0]?.connectionId).toBe("active-tab");
+    expect(byActivity[0]?.connectionLastActivityAt).toBe(900);
+  });
+
   // --- latestCronRunsByJob ---
 
   it("latestCronRunsByJob picks the newest run regardless of input order", () => {

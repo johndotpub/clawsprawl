@@ -184,8 +184,8 @@ Core (v0.43 baseline):
 Adopted in v0.42.76 (OpenClaw 2026.9 catch-up):
 
 - `progressCard.get` (capability-gated: `progress-card-agent-scope-v1`)
-- `tasks.list` (Task Ledger panel)
-- `sessions.usage.timeseries` (Usage Timeseries panel)
+- ~~`tasks.list` (Task Ledger panel)~~ retired: Tasks/TaskFlow removed upstream in OpenClaw 2026.9.7
+- `sessions.usage.timeseries` (Usage Timeseries panel; never listed in `features.methods`, so called via an unadvertised-read allowlist)
 - `node.list` (Node Fleet panel)
 - `diagnostics.stability` (Gateway Stability panel)
 - `audit.activity.list` (Audit Timeline panel)
@@ -202,7 +202,7 @@ The following were **stable/callable** as of the v2026.6/7 audit; several have s
 - `tts.status` / `tts.providers` (and `tts.speak` — operator.write, new in 2026.7.1)
 - `last-heartbeat`
 - `diagnostics.stability` (recommended WS live-feed RPC; complements the OTel export pipeline)
-- `tasks.list` / `tasks.get` (`tasks.cancel` — operator.write)
+- ~~`tasks.list` / `tasks.get`~~ removed upstream in 2026.9.7; successors are `cron.history` and `sessions.processes.list`
 - `audit.activity.list`
 - `agents.workspace.list` / `agents.workspace.get`
 - `artifacts.list` / `artifacts.get` / `artifacts.download`
@@ -223,7 +223,7 @@ Removed/renamed upstream (do not call): `node.pair.request` / `node.pair.verify`
 - Adopted in v0.42.76 (OpenClaw 2026.9 catch-up):
   - Capability registry expansion (`tool-events`, `session-scoped-events`, `usage-refreshing`) + `hello.features.capabilities` gating
   - Progress cards (`progressCard.get` + `progressCard.changed`, agent-scope capability)
-  - `tasks.list` → Task Ledger panel
+  - ~~`tasks.list` → Task Ledger panel~~ (retired: removed upstream in 2026.9.7)
   - `sessions.usage.timeseries` → Usage Timeseries panel
   - `node.list` → Node Fleet panel
   - `diagnostics.stability` → Gateway Stability panel
@@ -245,7 +245,7 @@ Removed/renamed upstream (do not call): `node.pair.request` / `node.pair.verify`
 ### Protocol Version Tracking
 
 - OpenClaw 2026.9.4 ships **protocol v4** (clawsprawl's current baseline; gateway `PROTOCOL_VERSION = 4` verified in the installed build 2026-09-14).
-- Protocol **v5 is on `main` (unreleased)** and will be a hard break for v4-only clients. clawsprawl negotiates `minProtocol: 3, maxProtocol: 4` by default; `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` opts into v5 negotiation without a code change. When v5 ships, raise `MIN_PROTOCOL_VERSION` and coordinate the client + Gateway upgrade together.
+- Protocol **v5 is on `main` (unreleased)** and will be a hard break for v4-only clients. clawsprawl negotiates `minProtocol: 4, maxProtocol: 4` by default (operator clients must send 4); `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` opts into v5 negotiation without a code change. When v5 ships, raise `MIN_PROTOCOL_VERSION` and coordinate the client + Gateway upgrade together.
 - Handshake/auth contract (v2026.8.1): device-proof signatures use the **gateway-issued challenge timestamp**; reconnect event-sequence baselines reset per replacement WebSocket (this client implements no seq-gap recovery — see `client.ts`).
 
 ## Active Roadmap (v0.42.76)
@@ -293,7 +293,7 @@ Status legend: `[ ]` pending, `[~]` in progress, `[x]` complete.
 - [x] Catch up protocol robustness to OpenClaw v2026.6/7 (agent-kind cap, configurable maxProtocol for v5, structured MISSING_SCOPE, v4 event buckets)
   - Acceptance: connect advertises caps; errors surface structured scope info; new events appear in Activity Feed
   - Verify: protocol/client/renderer tests
-- [x] Map now-stable private RPCs to private panel surfaces (`diagnostics.stability`, `tasks.list`, `audit.activity.list`, `sessions.usage.timeseries` — v0.42.76; `commands.list`, `tools.effective`, `tts.status`/`providers`, `last-heartbeat`, `sessions.usage.logs` remain pending)
+- [x] Map now-stable private RPCs to private panel surfaces (`diagnostics.stability`, ~~`tasks.list`~~ (retired: removed upstream in 2026.9.7), `audit.activity.list`, `sessions.usage.timeseries` — v0.42.76; `commands.list`, `tools.effective`, `tts.status`/`providers`, `last-heartbeat`, `sessions.usage.logs` remain pending)
   - Acceptance: approved methods mapped to existing or new private panel surfaces
   - Verify: unit tests + e2e coverage
 

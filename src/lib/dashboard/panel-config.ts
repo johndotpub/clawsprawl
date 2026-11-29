@@ -30,7 +30,6 @@ export interface DashboardPanelDefinition {
     | "fileTrackingListEl"
     | "sessionDetailListEl"
     | "progressCardListEl"
-    | "taskLedgerListEl"
     | "usageTimeseriesListEl"
     | "nodeFleetListEl"
     | "stabilityListEl"
@@ -225,16 +224,6 @@ export const DASHBOARD_PANEL_DEFINITIONS: DashboardPanelDefinition[] = [
     visibility: "private",
     lockedReason: "contains live per-session agent activity",
     articleClassName: "terminal-panel",
-    listClassName:
-      "mt-3 max-h-64 space-y-2 overflow-auto text-xs text-terminal-muted",
-  },
-  {
-    key: "taskLedgerListEl",
-    id: "gateway-task-ledger-list",
-    title: "📋 Task Ledger",
-    visibility: "private",
-    lockedReason: "contains operational task data",
-    articleClassName: "terminal-panel lg:col-span-2",
     listClassName:
       "mt-3 max-h-64 space-y-2 overflow-auto text-xs text-terminal-muted",
   },

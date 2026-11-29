@@ -22,7 +22,6 @@ import type {
   SkillsStatusResponse,
   SkillProposalEntry,
   StabilityEntry,
-  TaskLedgerEntry,
   ToolsCatalogResponse,
   UsageCostResponse,
   UsageStatusResponse,
@@ -83,8 +82,6 @@ export interface DashboardState {
   progressCards: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events. */
   activeRunIds: string[];
-  /** Task ledger rows from `tasks.list` (private view). */
-  taskLedger: TaskLedgerEntry[] | null;
   /** Usage timeseries buckets from `sessions.usage.timeseries` (private view). */
   usageTimeseries: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (private view). */
@@ -138,8 +135,6 @@ export interface DashboardSnapshotPayload {
   progressCards?: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events. */
   activeRunIds?: string[];
-  /** Task ledger rows from `tasks.list` (private view). */
-  taskLedger?: TaskLedgerEntry[] | null;
   /** Usage timeseries buckets from `sessions.usage.timeseries` (private view). */
   usageTimeseries?: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (private view). */
@@ -188,7 +183,6 @@ const DEFAULT_STATE: DashboardState = {
   scopeHints: [],
   progressCards: {},
   activeRunIds: [],
-  taskLedger: null,
   usageTimeseries: null,
   nodeFleet: null,
   stability: null,
@@ -496,8 +490,6 @@ export class DashboardStore {
       patch.gatewayCapabilities = snapshot.gatewayCapabilities;
     if (snapshot.scopeHints !== undefined)
       patch.scopeHints = snapshot.scopeHints;
-    if (snapshot.taskLedger !== undefined)
-      patch.taskLedger = snapshot.taskLedger;
     if (snapshot.usageTimeseries !== undefined)
       patch.usageTimeseries = snapshot.usageTimeseries;
     if (snapshot.nodeFleet !== undefined) patch.nodeFleet = snapshot.nodeFleet;

@@ -44,7 +44,7 @@ Methods available upstream and now **stable/callable** (operator.read unless not
 - `tts.status` / `tts.providers` — TTS enabled state + provider inventory (private)
 - `last-heartbeat` — latest persisted heartbeat (private)
 - `diagnostics.stability` — bounded, payload-free stability recorder; recommended WS live-feed RPC (private)
-- `tasks.list` / `tasks.get` — task ledger; `tasks.cancel` (operator.write) (private)
+- ~~`tasks.list` / `tasks.get`~~ — removed upstream in OpenClaw 2026.9.7 (use `cron.history`, `sessions.processes.list`)
 - `audit.activity.list` — durable metadata-only activity ledger (private)
 - `agents.workspace.list` / `agents.workspace.get` — read-only workspace file browsing (private)
 - `artifacts.list` / `artifacts.get` / `artifacts.download` — transcript-derived artifacts (private)
@@ -91,7 +91,7 @@ cat <<'EOF' > /tmp/gateway-connect.json
   "id": "connect-1",
   "method": "connect",
   "params": {
-    "minProtocol": 3,
+    "minProtocol": 4,
     "maxProtocol": 4,
     "client": {
       "id": "openclaw-control-ui",

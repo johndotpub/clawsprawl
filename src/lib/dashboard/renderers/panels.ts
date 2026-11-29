@@ -16,7 +16,6 @@ import type {
   ProgressCard,
   SkillProposalEntry,
   StabilityEntry,
-  TaskLedgerEntry,
   UsageTimeseriesEntry,
 } from "../../gateway/types";
 import {
@@ -775,33 +774,6 @@ export function renderSessionDetailRows(state: DashboardState): string {
 // Phase 3 read-only panels (gateway ≥ 2026.9, method-gated)
 // ---------------------------------------------------------------------------
 
-/** Render Task Ledger rows from `tasks.list`. */
-export function renderTaskLedgerRows(tasks: TaskLedgerEntry[] | null): string {
-  if (!tasks) return emptyRow("No task data loaded.");
-  if (tasks.length === 0) return emptyRow("No active tasks.");
-
-  const rows = tasks.slice(0, SESSION_DISPLAY_LIMIT).map((task) => {
-    const tone: "ok" | "error" | "warn" | "muted" =
-      task.status === "running"
-        ? "ok"
-        : task.status === "blocked" || task.status === "failed"
-          ? "error"
-          : task.status === "pending" || task.status === "queued"
-            ? "warn"
-            : "muted";
-    const parts: string[] = [
-      label(asString(task.name, asString(task.title, task.id))),
-    ];
-    parts.push(badge(tone, task.status));
-    if (task.priority) parts.push(muted(task.priority));
-    return row(parts, "stack");
-  });
-  const overflow =
-    tasks.length > SESSION_DISPLAY_LIMIT
-      ? emptyRow(`… and ${tasks.length - SESSION_DISPLAY_LIMIT} more`)
-      : "";
-  return rows.join("") + overflow;
-}
 
 /** Render Session Usage Timeseries rows from `sessions.usage.timeseries`. */
 export function renderUsageTimeseriesRows(

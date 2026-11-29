@@ -40,7 +40,6 @@ import {
   renderSkillProposalRows,
   renderStatusRows,
   renderStabilityRows,
-  renderTaskLedgerRows,
   renderToolCatalogRows,
   renderToolExecutionRows,
   renderUsageCostRows,
@@ -111,7 +110,6 @@ interface DashboardElements {
   fileTrackingListEl: HTMLElement | null;
   sessionDetailListEl: HTMLElement | null;
   progressCardListEl: HTMLElement | null;
-  taskLedgerListEl: HTMLElement | null;
   usageTimeseriesListEl: HTMLElement | null;
   nodeFleetListEl: HTMLElement | null;
   stabilityListEl: HTMLElement | null;
@@ -149,7 +147,6 @@ const PANEL_RENDERERS: Record<MetadataPanelKey, (s: DashboardState) => string> =
     sessionDetailListEl: renderSessionDetailRows,
     progressCardListEl: (s) =>
       renderProgressCardRows(s.progressCards, s.activeRunIds),
-    taskLedgerListEl: (s) => renderTaskLedgerRows(s.taskLedger),
     usageTimeseriesListEl: (s) => renderUsageTimeseriesRows(s.usageTimeseries),
     nodeFleetListEl: (s) => renderNodeFleetRows(s.nodeFleet),
     stabilityListEl: (s) => renderStabilityRows(s.stability),
@@ -199,7 +196,6 @@ function queryElements(): DashboardElements {
     fileTrackingListEl: null,
     sessionDetailListEl: null,
     progressCardListEl: null,
-    taskLedgerListEl: null,
     usageTimeseriesListEl: null,
     nodeFleetListEl: null,
     stabilityListEl: null,
@@ -284,7 +280,6 @@ function applySnapshotToStore(
     activeRunIds: snapshot.activeRunIds ?? [],
     gatewayCapabilities: snapshot.gatewayCapabilities ?? [],
     scopeHints: snapshot.scopeHints ?? [],
-    taskLedger: snapshot.taskLedger ?? null,
     usageTimeseries: snapshot.usageTimeseries ?? null,
     nodeFleet: snapshot.nodeFleet ?? null,
     stability: snapshot.stability ?? null,

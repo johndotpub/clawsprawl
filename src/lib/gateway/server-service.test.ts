@@ -57,6 +57,37 @@ describe("gateway server service initialization lifecycle", () => {
     expect(connect).toHaveBeenCalledTimes(2);
   });
 
+  it("schedules one retry after a retryable initial-connect failure, honoring retryAfterMs", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = new GatewayServerService() as unknown as {
+        initialize: () => Promise<void>;
+        destroy: () => void;
+        client: { connect: ReturnType<typeof vi.fn>; call: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; connectionState: string };
+      };
+      const unavailable = Object.assign(new Error("startup-sidecars"), { retryable: true, retryAfterMs: 3_000 });
+      const connect = vi.fn().mockRejectedValueOnce(unavailable).mockResolvedValue(HELLO_OK_FIXTURE);
+      service.client = { connect, call: vi.fn().mockResolvedValue(null), disconnect: vi.fn(), connectionState: "connected" };
+
+      await service.initialize();
+      expect(connect).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(connect).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(connect).toHaveBeenCalledTimes(2);
+
+      // Non-retryable failures do not self-schedule.
+      connect.mockReset().mockRejectedValue(new Error("AUTH_TOKEN_MISMATCH"));
+      (service as unknown as { initialized: boolean }).initialized = false;
+      await service.initialize();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(connect).toHaveBeenCalledTimes(1);
+      service.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("deduplicates concurrent initialize calls into a single connect attempt", async () => {
     let resolveConnect: ((value: typeof HELLO_OK_FIXTURE) => void) | null =
       null;
@@ -219,6 +250,33 @@ describe("gateway server service initialization lifecycle", () => {
     expect(service.getSnapshot().gatewayCapabilities).toEqual(["agent-kind"]);
   });
 
+  it("refreshData calls unadvertised read methods and derives run activity from rows", async () => {
+    const service = new GatewayServerService() as unknown as {
+      refreshData: () => Promise<void>;
+      getSnapshot: () => { activeRunIds: string[] };
+      client: { connectionState: string; availableMethods: string[]; call: ReturnType<typeof vi.fn> };
+    };
+    const call = vi.fn<(method: string) => Promise<unknown>>((method: string) =>
+      Promise.resolve(
+        method === "sessions.list"
+          ? { sessions: [
+              { key: "agent:ceo:main", hasActiveRun: true },
+              { key: "agent:ops:main", hasActiveRun: false },
+              { key: "agent:pfy:main" },
+            ] }
+          : {},
+      ),
+    );
+    service.client = { connectionState: "connected", availableMethods: ["sessions.list"], call };
+
+    // pfy was running before; its refreshed row has no activity fields, so its
+    // state is unknown and must be kept, not reset to idle.
+    (service as unknown as { cache: { activeRunIds: string[] } }).cache.activeRunIds = ["agent:pfy:main", "agent:gone:main"];
+    await service.refreshData();
+    expect(call.mock.calls.map(([method]) => method)).toContain("sessions.usage.timeseries");
+    expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main", "agent:pfy:main"]);
+  });
+
   it("a reconnect clears the previous gateway's health and update banner", () => {
     const service = new GatewayServerService() as unknown as {
       initialized: boolean;
@@ -278,7 +336,8 @@ describe("gateway server service initialization lifecycle", () => {
     await service.refreshData();
     release();
     await first;
-    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    const statusCalls = () => call.mock.calls.filter(([method]) => method === "status").length;
+    await vi.waitFor(() => expect(statusCalls()).toBe(2));
   });
 
   it("refreshData records scopeHints for FORBIDDEN/MISSING_SCOPE and resets them next cycle", async () => {
@@ -757,6 +816,30 @@ describe("gateway server service initialization lifecycle", () => {
     expect(service.getSnapshot().activeRunIds).toEqual([]);
   });
 
+  it("tracks run activity per nested session row (OpenClaw >= 2026.9.5)", () => {
+    const service = new GatewayServerService() as unknown as {
+      handleGatewayEvent: (event: { type: "event"; event: string; payload?: unknown }) => void;
+      getSnapshot: () => { activeRunIds: string[] };
+    };
+    const changed = (payload: unknown) =>
+      service.handleGatewayEvent({ type: "event", event: "sessions.changed", payload });
+
+    changed({ session: { key: "agent:ceo:main", hasActiveRun: true } });
+    changed({ sessionKey: "agent:ops:main", session: { activeRunIds: ["run-1"] } });
+    expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main", "agent:ops:main"]);
+
+    // null run IDs = identities unavailable, not idle: keep state.
+    changed({ session: { key: "agent:ceo:main", activeRunIds: null } });
+    // Collapsed phase:"message" / keyless notices are invalidations only.
+    changed({ phase: "message" });
+    expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main", "agent:ops:main"]);
+
+    // Empty exact set proves idle; hasActiveRun wins over run IDs.
+    changed({ session: { key: "agent:ops:main", activeRunIds: [] } });
+    changed({ session: { key: "agent:ceo:main", hasActiveRun: false, activeRunIds: ["x"] } });
+    expect(service.getSnapshot().activeRunIds).toEqual([]);
+  });
+
   it("progressCard.changed only schedules invalidation — cache untouched by payload", async () => {
     vi.useFakeTimers();
     try {
@@ -788,8 +871,8 @@ describe("gateway server service initialization lifecycle", () => {
 });
 
 describe("parseMaxProtocol (OPENCLAW_GATEWAY_MAX_PROTOCOL)", () => {
-  it("accepts integers >= 3 (MIN_PROTOCOL_VERSION)", () => {
-    expect(parseMaxProtocol("3")).toBe(3);
+  it("accepts integers >= MIN_PROTOCOL_VERSION (4)", () => {
+    expect(parseMaxProtocol("3")).toBeUndefined();
     expect(parseMaxProtocol("4")).toBe(4);
     expect(parseMaxProtocol("5")).toBe(5);
   });

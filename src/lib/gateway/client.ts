@@ -195,7 +195,9 @@ export class GatewayClient {
       reconnect: true,
       minReconnectDelayMs: 800,
       maxReconnectDelayMs: 30_000,
-      connectTimeoutMs: 10_000,
+      // Matches the gateway's own connect deadline (30s since OpenClaw
+      // 2026.10.10); a shorter client budget aborts handshakes on busy hosts.
+      connectTimeoutMs: 30_000,
       rpcTimeoutMs: 30_000,
       ...options,
     };
@@ -718,8 +720,14 @@ export class GatewayClient {
       this.reconnectTimer = null;
       this.connect().catch((err) => {
         console.warn("[clawsprawl:client] reconnect failed:", err);
+        // Honor the gateway's retryAfterMs hint (UNAVAILABLE startup-sidecars,
+        // gateway-suspending; OpenClaw >= 2026.10.5) as a backoff floor.
+        const retryAfterMs = (err as { retryAfterMs?: unknown })?.retryAfterMs;
         this.reconnectDelayMs = Math.min(
-          this.reconnectDelayMs * 2,
+          Math.max(
+            this.reconnectDelayMs * 2,
+            typeof retryAfterMs === "number" ? retryAfterMs : 0,
+          ),
           this.options.maxReconnectDelayMs,
         );
         // A failed attempt has no open socket whose close would reschedule,
