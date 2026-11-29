@@ -14,6 +14,7 @@ TOKEN_OVERRIDE=""
 PROFILE_FILE_OVERRIDE=""
 ATTACH=1
 AUTO_INIT_LOCAL=0
+POSITIONAL=()
 
 usage() {
   cat <<'EOF'
@@ -109,10 +110,15 @@ parse_options() {
         usage
         exit 0
         ;;
-      *)
+      -*)
         echo "error: unknown option: $1" >&2
         usage
         exit 1
+        ;;
+      *)
+        # Subcommand words (e.g. `theme set ember`), consumed by the command.
+        POSITIONAL+=("$1")
+        shift
         ;;
     esac
   done
@@ -120,13 +126,21 @@ parse_options() {
 
 load_env() {
   if [[ -f "$ENV_FILE" ]]; then
+    local line key val
     while IFS= read -r line || [[ -n "$line" ]]; do
-      line="${line%%#*}"
-      line="${line%"${line##*[![:space:]]}"}"
+      # Skips blanks and full-line comments by requiring KEY= at the start.
       [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
       # Safe KEY=VALUE export — no eval, no shell expansion of the value.
-      local key="${line%%=*}"
-      local val="${line#*=}"
+      key="${line%%=*}"
+      val="${line#*=}"
+      # Match dotenv: a quoted value is taken verbatim (may contain `#`);
+      # an unquoted value ends at ` #` (inline comment) and is trimmed.
+      if [[ "$val" =~ ^\"([^\"]*)\" || "$val" =~ ^\'([^\']*)\' ]]; then
+        val="${BASH_REMATCH[1]}"
+      else
+        val="${val%%[[:space:]]#*}"
+        val="${val%"${val##*[![:space:]]}"}"
+      fi
       export "$key=$val"
     done < "$ENV_FILE"
   fi
@@ -213,11 +227,15 @@ tmux_up() {
   if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
     echo "tmux session already exists: $SESSION_NAME"
   else
-    tmux new-session -d -s "$SESSION_NAME" -n app "cd \"$ROOT_DIR\" && export PUBLIC_MAINFRAME_PROFILE=\"$PUBLIC_MAINFRAME_PROFILE\" && npm run dev"
-    tmux new-window -t "$SESSION_NAME" -n shell "cd \"$ROOT_DIR\""
+    # Pass env with -e so the dev pane sees it at start: set-environment after
+    # new-session never reached the already-running pane, and an existing
+    # tmux server does not inherit this shell's exports.
+    local -a session_env=(-e "PUBLIC_MAINFRAME_PROFILE=$PUBLIC_MAINFRAME_PROFILE")
     if [[ -n "${OPENCLAW_GATEWAY_TOKEN:-}" ]]; then
-      tmux set-environment -t "$SESSION_NAME" OPENCLAW_GATEWAY_TOKEN "$OPENCLAW_GATEWAY_TOKEN"
+      session_env+=(-e "OPENCLAW_GATEWAY_TOKEN=$OPENCLAW_GATEWAY_TOKEN")
     fi
+    tmux new-session -d -s "$SESSION_NAME" -n app "${session_env[@]}" -c "$ROOT_DIR" "npm run dev"
+    tmux new-window -t "$SESSION_NAME" -n shell -c "$ROOT_DIR"
   fi
 
   if [[ "$ATTACH" -eq 1 ]]; then
@@ -289,6 +307,11 @@ if [[ $# -gt 0 ]]; then
 fi
 
 parse_options "$@"
+if [[ "$COMMAND" != "theme" && ${#POSITIONAL[@]} -gt 0 ]]; then
+  echo "error: unexpected argument: ${POSITIONAL[0]}" >&2
+  usage
+  exit 1
+fi
 load_env
 
 apply_profile_file
@@ -316,12 +339,11 @@ case "$COMMAND" in
     persist_profile
     ;;
   theme)
-    subcmd="${1:-}"
-    shift || true
+    subcmd="${POSITIONAL[0]:-}"
     case "$subcmd" in
       list) theme_list ;;
       get)  theme_get ;;
-      set)  theme_set "$@" ;;
+      set)  theme_set "${POSITIONAL[@]:1}" ;;
       *)    echo "error: unknown theme subcommand: $subcmd" >&2; theme_list; exit 1 ;;
     esac
     ;;
