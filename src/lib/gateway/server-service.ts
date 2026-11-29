@@ -60,7 +60,7 @@ import type {
   TaskLedgerEntry,
   UsageTimeseriesEntry,
 } from "./types";
-import { CLIENT_VERSION } from "./protocol";
+import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
 import {
   DASHBOARD_CAPABILITIES,
   hasCapability,
@@ -75,6 +75,24 @@ const PROGRESS_CARD_METHOD = "progressCard.get";
 const PROGRESS_CARD_FETCH_LIMIT = 20;
 
 /** Parse comma-separated gateway scopes from env into a trimmed array. */
+/**
+ * Read methods the gateway serves but never lists in `features.methods`, so
+ * the advertised-surface gate would skip them forever. Called anyway; a
+ * gateway lacking one answers UNKNOWN_METHOD, which resolves to null.
+ */
+const UNADVERTISED_READ_METHODS = new Set(["sessions.usage.timeseries"]);
+
+/**
+ * Run activity of one session row: `true` running, `false` idle, `undefined`
+ * unknown. `hasActiveRun` is authoritative; a present `activeRunIds` array
+ * is the exact set (empty proves idle); `null`/omitted means unavailable.
+ */
+function isSessionRunning(row: Record<string, unknown>): boolean | undefined {
+  if (typeof row.hasActiveRun === "boolean") return row.hasActiveRun;
+  if (Array.isArray(row.activeRunIds)) return row.activeRunIds.length > 0;
+  return undefined;
+}
+
 function parseGatewayScopes(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
   const scopes = value
@@ -99,7 +117,7 @@ export function parseMaxProtocol(
 ): number | undefined {
   if (!value) return undefined;
   const parsed = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < 3) return undefined;
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_PROTOCOL_VERSION) return undefined;
   return parsed;
 }
 
@@ -555,27 +573,37 @@ export class GatewayServerService {
   }
 
   /**
-   * Apply `activeRunIds` snapshot/delta semantics from a `sessions.changed`
-   * event payload into the cache.
+   * Track which sessions are running from a `sessions.changed` event.
+   * `cache.activeRunIds` holds SESSION KEYS with an active run.
    *
-   * Semantics (docs: gateway/protocol/rpc-bootstrap-and-events.md):
-   * - field **omitted** → no change — the previous value is RETAINED (do not
-   *   clear; sessions.changed fires for reasons unrelated to runs),
-   * - explicit **`null`** → no active runs — clears the cache to `[]`,
-   * - **array** (of session keys) → replaces the cached active-run list.
-   *   Non-string entries are filtered out.
+   * - OpenClaw ≥ 2026.9.5: keyed events carry the row in `payload.session`.
+   *   Its `hasActiveRun` (authoritative), or failing that a present
+   *   `activeRunIds` array (empty = idle), sets that one key. `null` or an
+   *   omitted field means "unknown / unchanged": keep the cached state.
+   * - Rowless or keyless events are invalidations; the debounced refresh that
+   *   every event schedules re-derives activity from `sessions.list`.
+   * - Legacy (≤ 2026.9.4): a top-level `activeRunIds` array of session keys
+   *   replaces the set; top-level `null` clears it.
    */
   private applyActiveRunIdsDelta(payload: unknown): void {
     if (typeof payload !== "object" || payload === null) return;
     const record = payload as Record<string, unknown>;
-    // Omission = no change — only act when the field is present.
+
+    if (typeof record.session === "object" && record.session !== null) {
+      const row = record.session as Record<string, unknown>;
+      const key = typeof row.key === "string" ? row.key : record.sessionKey;
+      const running = isSessionRunning(row);
+      if (typeof key !== "string" || running === undefined) return;
+      const others = this.cache.activeRunIds.filter((k) => k !== key);
+      this.cache.activeRunIds = running ? [...others, key] : others;
+      return;
+    }
+
     if (!("activeRunIds" in record)) return;
     const value = record.activeRunIds;
     if (value === null) {
       this.cache.activeRunIds = [];
-      return;
-    }
-    if (Array.isArray(value)) {
+    } else if (Array.isArray(value)) {
       this.cache.activeRunIds = value.filter(
         (id): id is string => typeof id === "string",
       );
@@ -647,7 +675,11 @@ export class GatewayServerService {
    * unavailable so calls resolve null immediately instead of erroring.
    */
   private canCall(method: string): boolean {
-    return this.client.availableMethods?.includes(method) ?? false;
+    if (this.client.connectionState !== "connected") return false;
+    return (
+      UNADVERTISED_READ_METHODS.has(method) ||
+      (this.client.availableMethods?.includes(method) ?? false)
+    );
   }
 
   /**
@@ -862,6 +894,10 @@ export class GatewayServerService {
       if (nSessions !== undefined) {
         this.cache.sessions = nSessions;
         this.cache.sessionsByAgent = countSessionsByAgent(nSessions);
+        // Snapshot rows are authoritative for run activity (`hasActiveRun`).
+        this.cache.activeRunIds = nSessions
+          .filter((row) => isSessionRunning(row) === true)
+          .map((row) => row.key);
       }
       if (nSessionDetails !== undefined)
         this.cache.sessionDetails = nSessionDetails;
