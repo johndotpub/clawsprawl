@@ -193,6 +193,74 @@ describe("gateway server service initialization lifecycle", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("re-reads hello-ok and refreshes immediately on reconnect", () => {
+    const service = new GatewayServerService() as unknown as {
+      initialized: boolean;
+      refreshData: () => Promise<void>;
+      getSnapshot: () => { serverVersion?: string; gatewayCapabilities: string[] };
+      client: { stateListeners: Set<(state: string) => void> };
+    };
+    const upgraded = {
+      ...HELLO_OK_FIXTURE,
+      server: { version: "2026.11.12", connId: "conn-2" },
+      features: { ...HELLO_OK_FIXTURE.features, capabilities: ["agent-kind"] },
+    };
+    Object.defineProperty(service.client, "helloOk", { get: () => upgraded });
+    const refresh = vi.spyOn(service, "refreshData").mockResolvedValue();
+
+    // First connect belongs to initializeInternal: no re-intake yet.
+    for (const listener of service.client.stateListeners) listener("connected");
+    expect(refresh).not.toHaveBeenCalled();
+
+    service.initialized = true;
+    for (const listener of service.client.stateListeners) listener("connected");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(service.getSnapshot().serverVersion).toBe("2026.11.12");
+    expect(service.getSnapshot().gatewayCapabilities).toEqual(["agent-kind"]);
+  });
+
+  it("refreshData publishes scope hints from phase-3 RPCs in the same cycle", async () => {
+    const service = new GatewayServerService() as unknown as {
+      refreshData: () => Promise<void>;
+      getSnapshot: () => { scopeHints: Array<{ method: string; missingScopes: string[] }> };
+      client: { connectionState: string; availableMethods: string[]; call: ReturnType<typeof vi.fn> };
+    };
+    const missingScopeError = Object.assign(new Error("missing scope"), {
+      code: "FORBIDDEN",
+      missingScopes: ["operator.admin"],
+    });
+    const call = vi.fn<(method: string) => Promise<unknown>>((method: string) =>
+      method === "config.schema" ? Promise.reject(missingScopeError) : Promise.resolve({}),
+    );
+    service.client = { connectionState: "connected", availableMethods: ["status", "config.schema"], call };
+
+    await service.refreshData();
+    expect(service.getSnapshot().scopeHints).toEqual([
+      { method: "config.schema", missingScopes: ["operator.admin"] },
+    ]);
+  });
+
+  it("refreshData re-runs once when a refresh is requested mid-flight", async () => {
+    const service = new GatewayServerService() as unknown as {
+      refreshData: () => Promise<void>;
+      client: { connectionState: string; availableMethods: string[]; call: ReturnType<typeof vi.fn> };
+    };
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const call = vi.fn<(method: string) => Promise<unknown>>(async () => {
+      await gate;
+      return {};
+    });
+    service.client = { connectionState: "connected", availableMethods: ["status"], call };
+
+    const first = service.refreshData();
+    await service.refreshData();
+    await service.refreshData();
+    release();
+    await first;
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  });
+
   it("refreshData records scopeHints for FORBIDDEN/MISSING_SCOPE and resets them next cycle", async () => {
     const service = new GatewayServerService() as unknown as {
       refreshData: () => Promise<void>;

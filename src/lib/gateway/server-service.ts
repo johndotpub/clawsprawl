@@ -46,7 +46,7 @@ import {
   normalizeUsageTimeseries,
   countSessionsByAgent,
 } from "../dashboard/adapters";
-import type { EventFrame, ConnectionState } from "./types";
+import type { EventFrame, ConnectionState, HelloOk } from "./types";
 import type {
   AuditTimelineEntry,
   ConfigSchemaEntry,
@@ -216,6 +216,8 @@ export class GatewayServerService {
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private invalidationTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshInFlight = false;
+  /** A refresh was requested while one was in flight; run once more after. */
+  private refreshPending = false;
   private reconnectCount = 0;
   private errorCount = 0;
   private eventBuffer: EventFrame[] = [];
@@ -338,6 +340,13 @@ export class GatewayServerService {
         this.reconnectCount = 0;
         this.cache.reconnectCount = 0;
         this.scheduleRefresh();
+        // On a reconnect (not the first connect, which initializeInternal
+        // owns), re-read hello-ok and refresh now rather than waiting for the
+        // next poll or event.
+        if (this.initialized && this.client.helloOk) {
+          this.applyHelloOk(this.client.helloOk);
+          void this.refreshData();
+        }
       }
     });
 
@@ -372,6 +381,39 @@ export class GatewayServerService {
   }
 
   /**
+   * Cache the handshake-derived fields (version, features, capabilities,
+   * snapshot presence/health/update). Runs on first connect and again on
+   * every reconnect, since a restarted gateway may be a different build.
+   */
+  private applyHelloOk(helloOk: HelloOk): void {
+    if (helloOk.server) {
+      this.cache.serverVersion = helloOk.server.version;
+      this.cache.status = normalizeStatus({
+        ok: true,
+        version: helloOk.server.version,
+        runtimeVersion: helloOk.server.version,
+        uptimeMs: helloOk.snapshot?.uptimeMs,
+      });
+    }
+
+    if (helloOk.snapshot?.presence) {
+      this.cache.presence = normalizePresence(helloOk.snapshot.presence);
+    }
+
+    if (helloOk.snapshot?.health) {
+      this.cache.health = normalizeHealth(helloOk.snapshot.health);
+    }
+
+    this.cache.availableMethods = helloOk.features?.methods ?? [];
+    this.cache.availableEvents = helloOk.features?.events ?? [];
+    this.cache.gatewayCapabilities = helloOk.features?.capabilities ?? [];
+
+    if (helloOk.snapshot?.updateAvailable) {
+      this.cache.updateAvailable = helloOk.snapshot.updateAvailable;
+    }
+  }
+
+  /**
    * Run one initialization attempt.
    *
    * Sets `initialized=true` only after the gateway handshake and first refresh
@@ -382,32 +424,7 @@ export class GatewayServerService {
     try {
       const helloOk = await this.client.connect();
 
-      if (helloOk.server) {
-        this.cache.serverVersion = helloOk.server.version;
-        this.cache.status = normalizeStatus({
-          ok: true,
-          version: helloOk.server.version,
-          runtimeVersion: helloOk.server.version,
-          uptimeMs: helloOk.snapshot?.uptimeMs,
-        });
-      }
-
-      if (helloOk.snapshot?.presence) {
-        this.cache.presence = normalizePresence(helloOk.snapshot.presence);
-      }
-
-      if (helloOk.snapshot?.health) {
-        this.cache.health = normalizeHealth(helloOk.snapshot.health);
-      }
-
-      this.cache.availableMethods = helloOk.features?.methods ?? [];
-      this.cache.availableEvents = helloOk.features?.events ?? [];
-      this.cache.gatewayCapabilities = helloOk.features?.capabilities ?? [];
-
-      if (helloOk.snapshot?.updateAvailable) {
-        this.cache.updateAvailable = helloOk.snapshot.updateAvailable;
-      }
-
+      this.applyHelloOk(helloOk);
       await this.refreshData();
 
       this.initialized = true;
@@ -704,8 +721,12 @@ export class GatewayServerService {
 
   /** Fetch all dashboard data via RPC calls. */
   private async refreshData(): Promise<void> {
-    if (this.refreshInFlight || this.client.connectionState !== "connected")
+    if (this.client.connectionState !== "connected") return;
+    if (this.refreshInFlight) {
+      // Events that land mid-refresh may postdate the RPCs already answered.
+      this.refreshPending = true;
       return;
+    }
 
     this.refreshInFlight = true;
 
@@ -865,11 +886,6 @@ export class GatewayServerService {
       this.cache.lastUpdatedAt = now;
       this.cache.lastSuccessfulSnapshotAt = now;
       this.cache.stale = false;
-      // Publish hints captured during THIS refresh, then reset for the next —
-      // a hint that stops appearing means the scope issue was resolved.
-      this.cache.scopeHints = [...this.scopeHints];
-      this.scopeHints = [];
-
       // --- Progress cards (agent-scoped, gateway ≥ 2026.9) ---
       // Gate on BOTH the advertised capability and the RPC method, then fetch
       // cards for the top N most-recently-active session keys in parallel.
@@ -966,12 +982,22 @@ export class GatewayServerService {
       if (nSkillProposals !== undefined)
         this.cache.skillProposals = nSkillProposals;
 
+      // Publish hints captured during THIS refresh (after the last RPC, so the
+      // admin-scope phase-3 calls count), then reset for the next: a hint that
+      // stops appearing means the scope issue was resolved.
+      this.cache.scopeHints = [...this.scopeHints];
+      this.scopeHints = [];
+
       this.notifySnapshotUpdated();
     } catch (err) {
       console.warn("[clawsprawl:server] data refresh failed:", err);
       this.cache.stale = true;
     } finally {
       this.refreshInFlight = false;
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        void this.refreshData();
+      }
     }
   }
 
