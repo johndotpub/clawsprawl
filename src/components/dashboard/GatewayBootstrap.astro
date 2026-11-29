@@ -21,10 +21,15 @@ interface Props {
 const { privateViewEnabled = false, privateConfigured = false, accessMode = 'public' } = Astro.props;
 
 const sections = visibleSections(privateViewEnabled);
-// One notice naming everything the operator view adds (not one per section).
+// One notice naming what the operator view adds (not one per section).
+// Method-gated panels are left out: whether this gateway supports them is
+// only known after unlocking, so the notice never promises them.
 const lockedTitles = privateViewEnabled
   ? []
-  : [...DASHBOARD_PANEL_DEFINITIONS.filter((panel) => panel.visibility === 'private').map((panel) => panel.title), 'Live activity feed'];
+  : [
+      ...DASHBOARD_PANEL_DEFINITIONS.filter((panel) => panel.visibility === 'private' && !panel.requiresMethod).map((panel) => panel.title),
+      'Live activity feed',
+    ];
 const lockHint = privateConfigured
   ? 'Use Operator login in the header to unlock.'
   : accessMode === 'public'

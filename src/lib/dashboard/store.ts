@@ -62,7 +62,7 @@ export interface DashboardState {
     channel: string;
   } | null;
   /** Shutdown notification from `shutdown` event. */
-  shutdown: { reason: string; restartExpectedMs?: number } | null;
+  shutdown: { reason?: string; restartExpectedMs?: number } | null;
   /** Client-capability registry the gateway advertised (empty on older gateways). */
   gatewayCapabilities: string[];
   /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
@@ -110,7 +110,7 @@ export interface DashboardSnapshotPayload {
     latestVersion: string;
     channel: string;
   } | null;
-  shutdown?: { reason: string; restartExpectedMs?: number } | null;
+  shutdown?: { reason?: string; restartExpectedMs?: number } | null;
   /** Client-capability registry the gateway advertised (empty on older gateways). */
   gatewayCapabilities?: string[];
   /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
@@ -337,7 +337,7 @@ export class DashboardStore {
 
   /** Set shutdown notification from `shutdown` event. */
   setShutdown(
-    shutdown: { reason: string; restartExpectedMs?: number } | null,
+    shutdown: { reason?: string; restartExpectedMs?: number } | null,
   ): void {
     this.update({ shutdown });
   }

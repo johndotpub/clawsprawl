@@ -153,7 +153,7 @@ export function initGatewayDashboard(options: GatewayDashboardOptions = {}): voi
   };
 
   const renderHeader = (state: DashboardState): void => {
-    const kpis = summarizeKpis(state.summary);
+    const kpis = summarizeKpis(state);
     if (el.fleetStatus) {
       el.fleetStatus.className = `status-badge status-${kpis.status[0]}`;
       el.fleetStatus.textContent = kpis.status[1];
@@ -163,7 +163,7 @@ export function initGatewayDashboard(options: GatewayDashboardOptions = {}): voi
     setText(el.kpiCron, kpis.cron);
     const updatedMs = state.lastSuccessfulSnapshotAt ? Date.parse(state.lastSuccessfulSnapshotAt) : NaN;
     setText(el.kpiUpdated, Number.isFinite(updatedMs) ? `updated ${formatAge(updatedMs)}` : "not updated yet");
-    setText(el.message, announceFleet(state.summary));
+    setText(el.message, announceFleet(state));
   };
 
   const renderBanners = (state: DashboardState): void => {
@@ -179,7 +179,7 @@ export function initGatewayDashboard(options: GatewayDashboardOptions = {}): voi
       el.shutdownBanner.classList.toggle("hidden", !shutdown);
       if (shutdown) {
         const eta = shutdown.restartExpectedMs ? `, expected back in ${Math.round(shutdown.restartExpectedMs / 1000)}s` : "";
-        el.shutdownText.textContent = `Gateway restarting (${shutdown.reason})${eta}`;
+        el.shutdownText.textContent = `Gateway restarting${shutdown.reason ? ` (${shutdown.reason})` : ""}${eta}`;
       }
     }
   };

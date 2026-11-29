@@ -139,18 +139,30 @@ export function renderSkillsPanel(state: DashboardState, isPrivate: boolean): st
   return isPrivate ? renderSkillsRows(state) : countPanel(state.summary?.skillCount, "skill");
 }
 
+/**
+ * Header status: the server's fleet verdict, unless the browser has since
+ * lost the data (stale snapshot or failed refresh). Then it reads "stale"
+ * rather than repeating a verdict that may no longer hold.
+ */
+function headerStatus(state: Pick<DashboardState, "summary" | "stale" | "connectionState">): readonly [Tone, string] {
+  const status = state.summary?.status ?? "unknown";
+  const dataLost = state.stale || state.connectionState === "error";
+  return dataLost && status !== "down" && status !== "unknown" ? ["warn", "stale"] : FLEET_STATUS_LABEL[status];
+}
+
 /** Header KPI strings, shared by both views. */
-export function summarizeKpis(summary: FleetSummary | null): {
+export function summarizeKpis(state: Pick<DashboardState, "summary" | "stale" | "connectionState">): {
   status: readonly [Tone, string];
   agents: string;
   channels: string;
   cron: string;
 } {
+  const summary = state.summary;
   if (!summary) return { status: FLEET_STATUS_LABEL.unknown, agents: "-", channels: "-", cron: "-" };
   const busy = summary.agents.filter((agent) => agent.busy).length;
   const up = summary.channels.filter((channel) => channel.up).length;
   return {
-    status: FLEET_STATUS_LABEL[summary.status],
+    status: headerStatus(state),
     agents: `${plural(summary.agents.length, "agent")} · ${busy} busy`,
     channels: `${up}/${summary.channels.length} channels up`,
     cron: `${summary.cron.healthy}/${summary.cron.total} jobs healthy`,
@@ -158,9 +170,9 @@ export function summarizeKpis(summary: FleetSummary | null): {
 }
 
 /** Accessible one-line announcement of the fleet state (single aria-live region). */
-export function announceFleet(summary: FleetSummary | null): string {
-  if (!summary) return "Waiting for gateway data.";
-  const kpis = summarizeKpis(summary);
+export function announceFleet(state: Pick<DashboardState, "summary" | "stale" | "connectionState">): string {
+  if (!state.summary) return "Waiting for gateway data.";
+  const kpis = summarizeKpis(state);
   return [`Fleet ${kpis.status[1]}`, kpis.agents, kpis.channels, kpis.cron].join(". ") + ".";
 }
 
