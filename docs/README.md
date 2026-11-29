@@ -2,7 +2,7 @@
 
 This directory contains operational, architectural, and extension documentation for the ClawSprawl dashboard.
 
-Last reviewed for release baseline: `v0.67.0` (2026-10-28, OpenClaw 2026.9 catch-up + audit gate restoration).
+Last reviewed for release baseline: `v0.68.0` (2026-11-29, security and bug sweep, OpenClaw 2026.11.12 catch-up, status-page redesign).
 
 ## Start Here
 
