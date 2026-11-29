@@ -4,7 +4,21 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [Unreleased]
+## [0.68.0 «Clean Sweep»] - 2026-11-29
+
+_A security, correctness and design release. Dependencies are current with 0 audit findings, about thirty audit-verified bugs are fixed (two of them security), the client is aligned with OpenClaw 2026.11.12, and the dashboard is redesigned around a public status page. The codebase is about 2,700 lines smaller._
+
+### ⚠️ Breaking
+
+- **`/api/public/dashboard.json` has a new shape.** It now returns `{ connectionState, lastUpdatedAt, lastSuccessfulSnapshotAt, stale, shutdown, summary }`, where `summary` is a `FleetSummary`. The old top-level fields (`agents`, `models`, `health`, `status`, `toolsCatalog`, `skillsStatus`, `channelsStatus`, `cronScheduler`…) are gone from the public payload. The private payload (`/api/private/dashboard.json`) keeps every field and gains `summary`.
+- **`minProtocol` is now 4.** v3-only gateways (older than 2026.5.17) are no longer supported.
+- **Panels removed:** File Changes, Config Schema, Configuration, Gateway Stability, Agent Progress, Task Ledger, Model Providers, Permission Activity and Tool Executions. The Retry button is also gone.
+
+### Upgrade notes
+
+- Anything that scraped the public JSON should read `summary` instead. Raw data needs the operator session (`/api/private/dashboard.json`).
+- Custom `private.local.ts` profiles keep working. `heroTag`, `statGateway` and `statAccess` are now optional, unused and deprecated.
+- Docs screenshots now use sample data. Run `npm run docs:screenshots` against a live gateway to regenerate them from real data.
 
 ### Security
 
