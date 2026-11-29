@@ -11,12 +11,9 @@ const template = `import type { MainframeProfile } from './types';
 export const localProfile: MainframeProfile = {
   id: 'private-local',
   label: 'Private Local',
-  heroTag: 'ClawSprawl / Private Mainframe',
   heroTitle: 'Private Lab',
   heroDescription:
     'Private local profile. Customize branding for your own environment.',
-  statGateway: 'WS :18789',
-  statAccess: 'Private Internal',
 };
 `;
 

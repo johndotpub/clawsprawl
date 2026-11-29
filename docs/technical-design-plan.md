@@ -98,23 +98,29 @@ Data flow:
 - `src/pages/api/dashboard.json.ts`, `src/pages/api/events.ts`, `src/pages/api/health.json.ts` — deprecated legacy mixed routes returning `410`
 - `src/lib/dashboard/store.ts` — browser state store
 - `src/lib/dashboard/bootstrap.ts` — browser fetch/SSE bootstrap
-- `src/lib/dashboard/panel-config.ts` — shared panel metadata source of truth
-- `src/lib/dashboard/public-private.ts` — public/private data shaping and redaction boundary
+- `src/lib/dashboard/panel-config.ts` — panel registry (sections, sizes, visibility, method gating)
+- `src/lib/dashboard/summary.ts` — `FleetSummary`, the only gateway-derived data the public view receives
+- `src/lib/dashboard/public-private.ts` — public/private payload boundary (public = metadata + summary)
+- `src/components/SiteHeader.astro` — sticky header: fleet KPIs, theme, operator login, section nav
 - `src/lib/dashboard/renderers/*` — renderer modules
 
 ## Dashboard Panel Model
 
 Panels are metadata-driven from `src/lib/dashboard/panel-config.ts`.
 
-- `DASHBOARD_PANEL_DEFINITIONS` controls IDs, titles, layout classes, and wiring keys.
-- Astro panel markup and browser bootstrap both consume this metadata.
-- Panel count is derived (`DASHBOARD_PANEL_COUNT`) rather than hardcoded literals.
-- Visibility policy is split into public and private panel groups from the same metadata source.
+- `DASHBOARD_SECTIONS` defines the page sections (Overview, Agents & Sessions, Schedules, Models & Usage, Capabilities, Infrastructure, Activity); each renders an `<h2>` and a nav link.
+- `DASHBOARD_PANEL_DEFINITIONS` gives each panel its id, title, section, `visibility`, `size` (`sm`/`md`/`lg`, mapped to grid spans once in `PANEL_SIZE_CLASS`) and optional `requiresMethod`.
+- `visibleSections(privateViewEnabled)` feeds both the page body and the header nav, so a nav link never points at an empty section.
+- Panels with `requiresMethod` are hidden unless the gateway advertises that method (no permanent empty states).
+- Renderers take `(state, isPrivate)`: public panels render from `FleetSummary`; the operator view composes the detailed renderers.
+- Adding a panel: one registry entry, one `PANEL_RENDERERS` entry (`bootstrap.ts`), one `READ_RPCS` row (`server-service.ts`).
 
 ## Public Data Policy
 
-Public routes are allowlist-based and summary-oriented.
+Public routes are allowlist-based by construction: `/api/public/dashboard.json` serializes connection metadata plus `FleetSummary` and nothing else.
 
+- Public view (status page): overall status, agent names/emoji with busy/idle/last active/session count, channels up/down, cron health ratio + next run, 7-day token totals (no cost), tool/skill **counts**.
+- Never public: model names, versions, ports, costs, session keys, tool/skill names, channel account IDs, hosts, error strings.
 - Public routes must not expose client identity, raw file paths, config internals, detailed session metadata, bot usernames, raw error text, or raw gateway events.
 - Public SSE is invalidation-only and never forwards `gateway-event` payloads.
 - Private routes may expose detailed operational data only when `token` mode or `insecure` mode permits it.
@@ -124,8 +130,8 @@ Public routes are allowlist-based and summary-oriented.
 - Connection states: `idle | connecting | handshaking | connected | reconnecting | disconnected | error`
 - Automatic reconnect with bounded backoff
 - Event buffering with bounded memory
-- Snapshot freshness checks + stale badge
-- Manual retry control on degraded/error states
+- Snapshot freshness from the server (`stale`, `lastSuccessfulSnapshotAt`), shown in the header and Gateway panel
+- Automatic refresh: SSE invalidation, a 30 s poll, and SSE streams reopened after a server restart
 
 SLO-style targets:
 

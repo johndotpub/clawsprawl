@@ -1,13 +1,9 @@
-import { asString, formatTokenCount } from '../adapters';
-import type { DashboardState } from '../store';
-import type { ConnectionState } from '../../gateway/types';
+import { formatTokenCount } from '../adapters';
 
-const ROW = 'rounded border border-terminal-border bg-terminal-surface-2 px-3 py-2';
+/** Rows are divided by the list (`.data-list`), not boxed individually. */
+const ROW = 'data-row';
 const FLEX = 'flex flex-wrap items-center gap-2';
 const FLEX_STACK = 'flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center';
-
-/** Maximum activity rows rendered per activity panel. */
-export const ACTIVITY_DISPLAY_LIMIT = 30;
 
 /** Maximum sessions rendered before showing an overflow row. */
 export const SESSION_DISPLAY_LIMIT = 50;
@@ -26,15 +22,22 @@ function span(cls: string, text: string): string {
   return `<span class="${cls}">${escapeHtml(text)}</span>`;
 }
 
-export function label(text: string): string { return span('text-terminal-text break-words', text); }
+export function label(text: string): string { return span('font-medium text-terminal-text', text); }
 export function tag(text: string): string { return span('text-terminal-cyan', text); }
 export function muted(text: string): string { return span('text-terminal-muted', text); }
 
-/** Render a semantic status badge chip. */
-export function badge(status: 'ok' | 'error' | 'warn' | 'muted', text: string): string {
+/**
+ * Shape glyph per tone so status never relies on color alone (Ember and Mono
+ * collapse ok/warn/accent into similar hues).
+ */
+const STATUS_GLYPH = { ok: "●", warn: "▲", error: "■", muted: "○" } as const;
+
+/** Render a semantic status pill: glyph + word, colored by tone. */
+export function badge(status: keyof typeof STATUS_GLYPH, text: string): string {
   // Text is often a raw gateway string (task/session/audit status), so escape
-  // it like every other chip helper.
-  return `<span class="status-badge status-${status}" role="status">${escapeHtml(text)}</span>`;
+  // it like every other chip helper. No role="status": a live region per pill
+  // floods screen readers on every refresh (one announcer lives in the header).
+  return `<span class="status-badge status-${status}"><span aria-hidden="true">${STATUS_GLYPH[status]}</span>${escapeHtml(text)}</span>`;
 }
 
 /** Wrap row children in the canonical dashboard row container. */
@@ -48,9 +51,29 @@ export function rowWithDetail(children: string[], detail: string): string {
   return `<li class="${ROW}"><div class="${FLEX}">${children.join('')}</div>${detail}</li>`;
 }
 
+const EMPTY_ROW_OPEN = '<li class="empty-row">';
+
 /** Render a muted empty-state row for panels with no data. */
 export function emptyRow(message: string): string {
-  return `<li class="text-terminal-muted">${escapeHtml(message)}</li>`;
+  return `${EMPTY_ROW_OPEN}${escapeHtml(message)}</li>`;
+}
+
+/** Whether a renderer returned only its empty state. */
+export function isEmptyRow(html: string): boolean {
+  return html.startsWith(EMPTY_ROW_OPEN);
+}
+
+/**
+ * Inline SVG sparkline (no chart library). Scales values to a 100x24 box and
+ * strokes with `currentColor`, so it follows the active theme token.
+ */
+export function sparkline(values: number[], ariaLabel: string): string {
+  const max = Math.max(...values, 1);
+  const step = values.length > 1 ? 100 / (values.length - 1) : 0;
+  const points = values
+    .map((value, i) => `${(i * step).toFixed(1)},${(22 - (value / max) * 20).toFixed(1)}`)
+    .join(" ");
+  return `<svg class="sparkline" viewBox="0 0 100 24" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(ariaLabel)}"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 /**
@@ -61,15 +84,6 @@ export function emptyRow(message: string): string {
 export function extractTimestamp(payload: Record<string, unknown>, receivedAt?: number): string {
   const tsValue = typeof payload.ts === 'number' ? payload.ts : receivedAt;
   return typeof tsValue === 'number' ? new Date(tsValue).toLocaleTimeString() : 'now';
-}
-
-/** Filter and slice event rows for activity-derived panels. */
-export function filterEvents(
-  events: DashboardState['events'],
-  predicate: (name: string) => boolean,
-  limit = ACTIVITY_DISPLAY_LIMIT,
-): DashboardState['events'] {
-  return events.filter((e) => predicate(asString(e.event, ''))).slice(0, limit);
 }
 
 /** Truncate long strings with an ellipsis suffix. */
@@ -107,13 +121,6 @@ export function formatAgentModel(model: unknown): string {
     if (typeof m.primary === 'string') return m.primary;
   }
   return 'n/a';
-}
-
-/** Map connection state to semantic color classes. */
-export function connectionClass(state: ConnectionState): string {
-  if (state === 'connected') return 'font-medium text-terminal-green';
-  if (state === 'error' || state === 'disconnected') return 'font-medium text-terminal-error';
-  return 'font-medium text-terminal-amber';
 }
 
 /** Render loading skeleton rows for panel placeholders. */

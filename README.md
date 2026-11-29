@@ -76,7 +76,7 @@ Private unlocked state:
   <img src="docs/screenshots/main-overview-desktop-private-unlocked.png" alt="Private unlocked dashboard thumbnail" width="160" />
 </a>
 
-- Click either thumbnail to open the full-size screenshot.
+- Click either thumbnail to open the full-size screenshot. Screenshots use sample fleet data.
 - Mobile public locked view: [`main-overview-mobile-public-locked.png`](docs/screenshots/main-overview-mobile-public-locked.png)
 - Mobile private unlocked view: [`main-overview-mobile-private-unlocked.png`](docs/screenshots/main-overview-mobile-private-unlocked.png)
 

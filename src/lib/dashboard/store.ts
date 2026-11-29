@@ -2,31 +2,26 @@ import type {
   AgentSummary,
   AuditTimelineEntry,
   ChannelsStatusResponse,
-  ConfigResponse,
-  ConfigSchemaEntry,
   ConnectionState,
   CronJobSummary,
   CronRunEntry,
   CronSchedulerStatus,
   EventFrame,
-  FileStatusEntry,
   GatewayStatus,
   HealthResponse,
   MemoryStatusResponse,
   ModelInfo,
   NodeFleetEntry,
   PresenceEntry,
-  ProgressCard,
-  SessionDetailEntry,
   SessionSummary,
   SkillsStatusResponse,
   SkillProposalEntry,
-  StabilityEntry,
   ToolsCatalogResponse,
   UsageCostResponse,
   UsageStatusResponse,
   UsageTimeseriesEntry,
 } from "../gateway/types";
+import type { FleetSummary } from "./summary";
 import type { ScopeHint } from "../gateway/server-service";
 
 /** Complete state snapshot for the dashboard UI. */
@@ -60,12 +55,6 @@ export interface DashboardState {
   cronScheduler: CronSchedulerStatus | null;
   /** Memory/dreaming subsystem health from `doctor.memory.status`. */
   memoryStatus: MemoryStatusResponse | null;
-  /** Running gateway configuration from `config.get` RPC. */
-  configData: ConfigResponse | null;
-  /** Modified files list from `agents.files.list` RPC. */
-  fileStatus: FileStatusEntry[] | null;
-  /** Session detail entries derived from `sessions.list` RPC data. */
-  sessionDetails: SessionDetailEntry[] | null;
   /** Update-available notification from `update.available` event or hello-ok snapshot. */
   updateAvailable: {
     currentVersion: string;
@@ -73,25 +62,23 @@ export interface DashboardState {
     channel: string;
   } | null;
   /** Shutdown notification from `shutdown` event. */
-  shutdown: { reason: string; restartExpectedMs?: number } | null;
+  shutdown: { reason?: string; restartExpectedMs?: number } | null;
   /** Client-capability registry the gateway advertised (empty on older gateways). */
   gatewayCapabilities: string[];
   /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
   scopeHints: ScopeHint[];
-  /** Per-session agent progress cards from `progressCard.get`, keyed by sessionKey (private view only). */
-  progressCards: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events. */
   activeRunIds: string[];
+  /** Aggregate fleet view (both views; the only gateway data public gets). */
+  summary: FleetSummary | null;
+  /** Gateway-advertised RPC methods (private view); gates optional panels. */
+  availableMethods: string[];
   /** Usage timeseries buckets from `sessions.usage.timeseries` (private view). */
   usageTimeseries: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (private view). */
   nodeFleet: NodeFleetEntry[] | null;
-  /** Gateway stability feed from `diagnostics.stability` (private view). */
-  stability: StabilityEntry[] | null;
   /** Audit timeline rows from `audit.activity.list` (private view). */
   auditTimeline: AuditTimelineEntry[] | null;
-  /** Config schema map from `config.schema` (private view). */
-  configSchema: Record<string, ConfigSchemaEntry> | null;
   /** Skill proposal queue from `skills.proposals.list` (private view). */
   skillProposals: SkillProposalEntry[] | null;
 }
@@ -118,33 +105,26 @@ export interface DashboardSnapshotPayload {
   channelsStatus?: ChannelsStatusResponse | null;
   cronScheduler?: CronSchedulerStatus | null;
   memoryStatus?: MemoryStatusResponse | null;
-  configData?: ConfigResponse | null;
-  fileStatus?: FileStatusEntry[] | null;
-  sessionDetails?: SessionDetailEntry[] | null;
   updateAvailable?: {
     currentVersion: string;
     latestVersion: string;
     channel: string;
   } | null;
-  shutdown?: { reason: string; restartExpectedMs?: number } | null;
+  shutdown?: { reason?: string; restartExpectedMs?: number } | null;
   /** Client-capability registry the gateway advertised (empty on older gateways). */
   gatewayCapabilities?: string[];
   /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
   scopeHints?: ScopeHint[];
-  /** Per-session agent progress cards from `progressCard.get`, keyed by sessionKey (private view only). */
-  progressCards?: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events. */
   activeRunIds?: string[];
+  summary?: FleetSummary | null;
+  availableMethods?: string[];
   /** Usage timeseries buckets from `sessions.usage.timeseries` (private view). */
   usageTimeseries?: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (private view). */
   nodeFleet?: NodeFleetEntry[] | null;
-  /** Gateway stability feed from `diagnostics.stability` (private view). */
-  stability?: StabilityEntry[] | null;
   /** Audit timeline rows from `audit.activity.list` (private view). */
   auditTimeline?: AuditTimelineEntry[] | null;
-  /** Config schema map from `config.schema` (private view). */
-  configSchema?: Record<string, ConfigSchemaEntry> | null;
   /** Skill proposal queue from `skills.proposals.list` (private view). */
   skillProposals?: SkillProposalEntry[] | null;
 }
@@ -174,20 +154,16 @@ const DEFAULT_STATE: DashboardState = {
   channelsStatus: null,
   cronScheduler: null,
   memoryStatus: null,
-  configData: null,
-  fileStatus: null,
-  sessionDetails: null,
   updateAvailable: null,
   shutdown: null,
   gatewayCapabilities: [],
   scopeHints: [],
-  progressCards: {},
   activeRunIds: [],
+  summary: null,
+  availableMethods: [],
   usageTimeseries: null,
   nodeFleet: null,
-  stability: null,
   auditTimeline: null,
-  configSchema: null,
   skillProposals: null,
 };
 
@@ -345,20 +321,8 @@ export class DashboardStore {
     this.update({ memoryStatus });
   }
 
-  /** Update running configuration from `config.get`. */
-  setConfigData(configData: ConfigResponse): void {
-    this.update({ configData });
-  }
 
-  /** Update modified files list from `agents.files.list`. */
-  setFileStatus(fileStatus: FileStatusEntry[]): void {
-    this.update({ fileStatus });
-  }
 
-  /** Update session detail entries derived from `sessions.list`. */
-  setSessionDetails(sessionDetails: SessionDetailEntry[]): void {
-    this.update({ sessionDetails });
-  }
 
   /** Set update-available notification from `update.available` event. */
   setUpdateAvailable(
@@ -373,7 +337,7 @@ export class DashboardStore {
 
   /** Set shutdown notification from `shutdown` event. */
   setShutdown(
-    shutdown: { reason: string; restartExpectedMs?: number } | null,
+    shutdown: { reason?: string; restartExpectedMs?: number } | null,
   ): void {
     this.update({ shutdown });
   }
@@ -473,19 +437,14 @@ export class DashboardStore {
       patch.cronScheduler = snapshot.cronScheduler;
     if (snapshot.memoryStatus !== undefined)
       patch.memoryStatus = snapshot.memoryStatus;
-    if (snapshot.configData !== undefined)
-      patch.configData = snapshot.configData;
-    if (snapshot.fileStatus !== undefined)
-      patch.fileStatus = snapshot.fileStatus;
-    if (snapshot.sessionDetails !== undefined)
-      patch.sessionDetails = snapshot.sessionDetails;
     if (snapshot.updateAvailable !== undefined)
       patch.updateAvailable = snapshot.updateAvailable;
     if (snapshot.shutdown !== undefined) patch.shutdown = snapshot.shutdown;
-    if (snapshot.progressCards !== undefined)
-      patch.progressCards = snapshot.progressCards;
     if (snapshot.activeRunIds !== undefined)
       patch.activeRunIds = snapshot.activeRunIds;
+    if (snapshot.summary !== undefined) patch.summary = snapshot.summary;
+    if (snapshot.availableMethods !== undefined)
+      patch.availableMethods = snapshot.availableMethods ?? [];
     if (snapshot.gatewayCapabilities !== undefined)
       patch.gatewayCapabilities = snapshot.gatewayCapabilities;
     if (snapshot.scopeHints !== undefined)
@@ -493,11 +452,8 @@ export class DashboardStore {
     if (snapshot.usageTimeseries !== undefined)
       patch.usageTimeseries = snapshot.usageTimeseries;
     if (snapshot.nodeFleet !== undefined) patch.nodeFleet = snapshot.nodeFleet;
-    if (snapshot.stability !== undefined) patch.stability = snapshot.stability;
     if (snapshot.auditTimeline !== undefined)
       patch.auditTimeline = snapshot.auditTimeline;
-    if (snapshot.configSchema !== undefined)
-      patch.configSchema = snapshot.configSchema;
     if (snapshot.skillProposals !== undefined)
       patch.skillProposals = snapshot.skillProposals;
 

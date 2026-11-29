@@ -136,7 +136,7 @@ Dashboard shows gateway connection error.
 ## Actions
 1. Verify SSR server process
 2. Verify OPENCLAW_GATEWAY_TOKEN is present
-3. Use Retry Connection button
+3. Wait for the next refresh (SSE invalidation or the 30 s poll), or reload the page
 EOF
 ```
 

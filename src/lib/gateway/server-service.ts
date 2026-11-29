@@ -21,23 +21,17 @@ import {
   normalizeAgents,
   normalizeAuditTimeline,
   normalizeChannelsStatus,
-  normalizeConfigData,
-  normalizeConfigSchema,
   normalizeCronJobs,
   normalizeCronRuns,
   normalizeCronScheduler,
-  normalizeFileStatus,
   normalizeHealth,
   normalizeMemoryStatus,
   normalizeModels,
   normalizeNodeFleet,
   normalizePresence,
-  normalizeProgressCard,
-  normalizeSessionDetails,
   normalizeSessions,
   normalizeSkillProposals,
   normalizeSkillsStatus,
-  normalizeStability,
   normalizeStatus,
   normalizeToolsCatalog,
   normalizeUsageCost,
@@ -48,31 +42,43 @@ import {
 import type { EventFrame, ConnectionState, HelloOk } from "./types";
 import type {
   AuditTimelineEntry,
-  ConfigSchemaEntry,
-  FileStatusEntry,
-  ConfigResponse,
   NodeFleetEntry,
-  ProgressCard,
-  SessionDetailEntry,
   SkillProposalEntry,
-  StabilityEntry,
   UsageTimeseriesEntry,
 } from "./types";
 import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
 import {
   DASHBOARD_CAPABILITIES,
-  hasCapability,
-  hasMethod,
 } from "./capabilities";
 
-/** Gateway capability that gates agent-scoped progress cards (OpenClaw 2026.9). */
-const PROGRESS_CARD_CAPABILITY = "progress-card-agent-scope-v1";
-/** RPC method that publishes per-session progress cards. */
-const PROGRESS_CARD_METHOD = "progressCard.get";
-/** Maximum session keys fetched per progress-card refresh cycle. */
-const PROGRESS_CARD_FETCH_LIMIT = 20;
-
 /** Parse comma-separated gateway scopes from env into a trimmed array. */
+/**
+ * Every read RPC the dashboard polls: `[method, snapshot field, normalizer]`.
+ * Adding a panel's data source is one row here plus its field on
+ * {@link DashboardSnapshot}.
+ */
+const READ_RPCS: ReadonlyArray<readonly [string, string, (raw: unknown) => unknown]> = [
+  ["status", "status", (d) => normalizeStatus(d as Record<string, unknown>)],
+  ["agents.list", "agents", normalizeAgents],
+  ["sessions.list", "sessions", normalizeSessions],
+  ["cron.list", "cronJobs", normalizeCronJobs],
+  ["cron.runs", "cronRuns", normalizeCronRuns],
+  ["cron.status", "cronScheduler", normalizeCronScheduler],
+  ["models.list", "models", normalizeModels],
+  ["health", "health", (d) => normalizeHealth(d as Record<string, unknown>)],
+  ["system-presence", "presence", normalizePresence],
+  ["usage.cost", "usageCost", normalizeUsageCost],
+  ["usage.status", "usageStatus", normalizeUsageStatus],
+  ["sessions.usage.timeseries", "usageTimeseries", normalizeUsageTimeseries],
+  ["tools.catalog", "toolsCatalog", normalizeToolsCatalog],
+  ["skills.status", "skillsStatus", normalizeSkillsStatus],
+  ["skills.proposals.list", "skillProposals", normalizeSkillProposals],
+  ["channels.status", "channelsStatus", normalizeChannelsStatus],
+  ["doctor.memory.status", "memoryStatus", normalizeMemoryStatus],
+  ["node.list", "nodeFleet", normalizeNodeFleet],
+  ["audit.activity.list", "auditTimeline", normalizeAuditTimeline],
+];
+
 /**
  * Read methods the gateway serves but never lists in `features.methods`, so
  * the advertised-surface gate would skip them forever. Called anyway; a
@@ -168,9 +174,6 @@ export interface DashboardSnapshot {
   channelsStatus: ReturnType<typeof normalizeChannelsStatus> | null;
   cronScheduler: ReturnType<typeof normalizeCronScheduler> | null;
   memoryStatus: ReturnType<typeof normalizeMemoryStatus> | null;
-  configData: ConfigResponse | null;
-  fileStatus: FileStatusEntry[] | null;
-  sessionDetails: SessionDetailEntry[] | null;
   sessionsByAgent: ReturnType<typeof countSessionsByAgent>;
   serverVersion: string | null;
   availableMethods: string[];
@@ -185,20 +188,14 @@ export interface DashboardSnapshot {
   gatewayCapabilities: string[];
   /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
   scopeHints: ScopeHint[];
-  /** Per-session agent progress cards from `progressCard.get`, keyed by sessionKey (agent-scoped, gateway ≥ 2026.9). */
-  progressCards: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events (omission = no change, null = none). */
   activeRunIds: string[];
   /** Usage/cost timeseries buckets from `sessions.usage.timeseries` (read-only panel). */
   usageTimeseries: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (read-only panel). */
   nodeFleet: NodeFleetEntry[] | null;
-  /** Gateway stability event feed from `diagnostics.stability` (read-only panel). */
-  stability: StabilityEntry[] | null;
   /** Audit timeline rows from `audit.activity.list` (read-only panel). */
   auditTimeline: AuditTimelineEntry[] | null;
-  /** Config schema map from `config.schema` (read-only private panel). */
-  configSchema: Record<string, ConfigSchemaEntry> | null;
   /** Skill proposal queue from `skills.proposals.list` (read-only private panel). */
   skillProposals: SkillProposalEntry[] | null;
 }
@@ -270,9 +267,6 @@ export class GatewayServerService {
     channelsStatus: null,
     cronScheduler: null,
     memoryStatus: null,
-    configData: null,
-    fileStatus: null,
-    sessionDetails: null,
     sessionsByAgent: new Map(),
     serverVersion: null,
     availableMethods: [],
@@ -281,13 +275,10 @@ export class GatewayServerService {
     shutdown: null,
     gatewayCapabilities: [],
     scopeHints: [],
-    progressCards: {},
     activeRunIds: [],
     usageTimeseries: null,
     nodeFleet: null,
-    stability: null,
     auditTimeline: null,
-    configSchema: null,
     skillProposals: null,
   };
 
@@ -585,12 +576,6 @@ export class GatewayServerService {
       if (this.cache.shutdown) {
         this.cache.shutdown = null;
       }
-    } else if (event.event === "progressCard.changed") {
-      // Card payload shape varies across gateway builds (unverified) — do NOT
-      // patch the cache from the event payload. Invalidation-only: schedule a
-      // debounced re-fetch so the next refresh pulls the authoritative card
-      // via `progressCard.get`.
-      this.scheduleInvalidation();
     } else if (event.event === "sessions.changed") {
       this.applyActiveRunIdsDelta(event.payload);
     }
@@ -757,24 +742,6 @@ export class GatewayServerService {
     }
   }
 
-  /**
-   * Pick the top-N session keys for per-key fetches (e.g. progress cards).
-   *
-   * Ordered by most recent session-detail activity (`lastActivityAt`) when
-   * session details are available; falls back to the first N `sessions.list`
-   * keys (gateway order) otherwise.
-   */
-  private topSessionKeys(limit: number): string[] {
-    const details = this.cache.sessionDetails ?? [];
-    if (details.length > 0) {
-      return [...details]
-        .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
-        .slice(0, limit)
-        .map((d) => d.key);
-    }
-    return this.cache.sessions.slice(0, limit).map((session) => session.key);
-  }
-
   /** Fetch all dashboard data via RPC calls. */
   private async refreshData(): Promise<void> {
     if (this.client.connectionState !== "connected") return;
@@ -787,255 +754,44 @@ export class GatewayServerService {
     this.refreshInFlight = true;
 
     try {
-      // Parallel RPC fetches — all data comes from the gateway WebSocket.
-      // callIfAvailable gates on the gateway-advertised method surface so a
-      // gateway lacking a method yields null (absent panel data) instead of
-      // an error log every refresh.
-      const [
-        status,
-        agents,
-        sessions,
-        cronJobs,
-        cronRuns,
-        models,
-        health,
-        presence,
-        usageCost,
-        usageStatus,
-        toolsCatalog,
-        skillsStatus,
-        channelsStatus,
-        cronScheduler,
-        memoryStatus,
-        configData,
-        fileStatus,
-      ] = await Promise.all([
-        this.callIfAvailable("status"),
-        this.callIfAvailable("agents.list"),
-        this.callIfAvailable("sessions.list"),
-        this.callIfAvailable("cron.list"),
-        this.callIfAvailable("cron.runs"),
-        this.callIfAvailable("models.list"),
-        this.callIfAvailable("health"),
-        this.callIfAvailable("system-presence"),
-        this.callIfAvailable("usage.cost"),
-        this.callIfAvailable("usage.status"),
-        this.callIfAvailable("tools.catalog"),
-        this.callIfAvailable("skills.status"),
-        this.callIfAvailable("channels.status"),
-        this.callIfAvailable("cron.status"),
-        this.callIfAvailable("doctor.memory.status"),
-        this.callIfAvailable("config.get"),
-        this.callIfAvailable("agents.files.list"),
-      ]);
+      // One parallel batch. callIfAvailable gates on the advertised method
+      // surface, so a gateway lacking a method yields null (absent panel data)
+      // instead of an error every refresh. Each normalizer is isolated by
+      // safeNormalize: one bad payload cannot block the others.
+      const results = await Promise.all(
+        READ_RPCS.map(async ([method, field, normalize]) => {
+          const raw = await this.callIfAvailable(method);
+          return [field, this.safeNormalize(field, raw, normalize)] as const;
+        }),
+      );
+      const cache = this.cache as unknown as Record<string, unknown>;
+      for (const [field, value] of results) {
+        if (value !== undefined) cache[field] = value;
+      }
 
-      // Each normalizer is wrapped individually so one failure cannot block
-      // others from caching their results. This is critical for resilience
-      // against unexpected gateway response shapes.
-      const nStatus = this.safeNormalize("status", status, (d) =>
-        normalizeStatus(d as Record<string, unknown>),
-      );
-      const nAgents = this.safeNormalize("agents", agents, normalizeAgents);
-      const nSessions = this.safeNormalize(
-        "sessions",
-        sessions,
-        normalizeSessions,
-      );
-      const nCronJobs = this.safeNormalize(
-        "cronJobs",
-        cronJobs,
-        normalizeCronJobs,
-      );
-      const nCronRuns = this.safeNormalize(
-        "cronRuns",
-        cronRuns,
-        normalizeCronRuns,
-      );
-      const nModels = this.safeNormalize("models", models, normalizeModels);
-      const nHealth = this.safeNormalize("health", health, (d) =>
-        normalizeHealth(d as Record<string, unknown>),
-      );
-      const nPresence = this.safeNormalize(
-        "presence",
-        presence,
-        normalizePresence,
-      );
-      const nUsageCost = this.safeNormalize(
-        "usageCost",
-        usageCost,
-        normalizeUsageCost,
-      );
-      const nUsageStatus = this.safeNormalize(
-        "usageStatus",
-        usageStatus,
-        normalizeUsageStatus,
-      );
-      const nToolsCatalog = this.safeNormalize(
-        "toolsCatalog",
-        toolsCatalog,
-        normalizeToolsCatalog,
-      );
-      const nSkillsStatus = this.safeNormalize(
-        "skillsStatus",
-        skillsStatus,
-        normalizeSkillsStatus,
-      );
-      const nChannelsStatus = this.safeNormalize(
-        "channelsStatus",
-        channelsStatus,
-        normalizeChannelsStatus,
-      );
-      const nCronScheduler = this.safeNormalize(
-        "cronScheduler",
-        cronScheduler,
-        normalizeCronScheduler,
-      );
-      const nMemoryStatus = this.safeNormalize(
-        "memoryStatus",
-        memoryStatus,
-        normalizeMemoryStatus,
-      );
-      const nConfigData = this.safeNormalize(
-        "configData",
-        configData,
-        normalizeConfigData,
-      );
-      const nFileStatus = this.safeNormalize(
-        "fileStatus",
-        fileStatus,
-        normalizeFileStatus,
-      );
-
-      // Session details derived from sessions.list — no separate RPC needed
-      const nSessionDetails = this.safeNormalize(
-        "sessionDetails",
-        sessions,
-        normalizeSessionDetails,
-      );
-
-      if (nStatus !== undefined) this.cache.status = nStatus;
-      if (nAgents !== undefined) this.cache.agents = nAgents;
-      if (nSessions !== undefined) {
-        this.cache.sessions = nSessions;
-        this.cache.sessionsByAgent = countSessionsByAgent(nSessions);
-        // Snapshot rows are authoritative for run activity (`hasActiveRun`);
-        // a row whose activity is unknown keeps its previous state rather
-        // than reading as idle. Keys no longer listed drop out.
+      // Derived from sessions.list: per-agent counts and run activity.
+      // Rows are authoritative for `hasActiveRun`; a row whose activity is
+      // unknown keeps its previous state rather than reading as idle.
+      if (results.some(([field, value]) => field === "sessions" && value !== undefined)) {
+        this.cache.sessionsByAgent = countSessionsByAgent(this.cache.sessions);
         const wasRunning = new Set(this.cache.activeRunIds);
-        this.cache.activeRunIds = nSessions
+        this.cache.activeRunIds = this.cache.sessions
           .filter((row) => isSessionRunning(row) ?? wasRunning.has(row.key))
           .map((row) => row.key);
       }
-      if (nSessionDetails !== undefined)
-        this.cache.sessionDetails = nSessionDetails;
-      if (nCronJobs !== undefined) this.cache.cronJobs = nCronJobs;
-      if (nCronRuns !== undefined) this.cache.cronRuns = nCronRuns;
-      if (nModels !== undefined) this.cache.models = nModels;
-      if (nHealth !== undefined) this.cache.health = nHealth;
-      if (nPresence !== undefined) this.cache.presence = nPresence;
-      if (nUsageCost !== undefined) this.cache.usageCost = nUsageCost;
-      if (nUsageStatus !== undefined) this.cache.usageStatus = nUsageStatus;
-      if (nToolsCatalog !== undefined) this.cache.toolsCatalog = nToolsCatalog;
-      if (nSkillsStatus !== undefined) this.cache.skillsStatus = nSkillsStatus;
-      if (nChannelsStatus !== undefined)
-        this.cache.channelsStatus = nChannelsStatus;
-      if (nCronScheduler !== undefined)
-        this.cache.cronScheduler = nCronScheduler;
-      if (nMemoryStatus !== undefined) this.cache.memoryStatus = nMemoryStatus;
-      if (nConfigData !== undefined) this.cache.configData = nConfigData;
-      if (nFileStatus !== undefined) this.cache.fileStatus = nFileStatus;
 
+      // callIfAvailable/safeNormalize turn failures into "no data", so the
+      // batch resolves even when every read failed (connected but
+      // unresponsive gateway). Only a refresh that actually obtained data
+      // counts as a successful snapshot; otherwise the cache is stale.
       const now = new Date().toISOString();
       this.cache.lastUpdatedAt = now;
-      this.cache.lastSuccessfulSnapshotAt = now;
-      this.cache.stale = false;
-      // --- Progress cards (agent-scoped, gateway ≥ 2026.9) ---
-      // Gate on BOTH the advertised capability and the RPC method, then fetch
-      // cards for the top N most-recently-active session keys in parallel.
-      // Absent capability/method (or per-key failure) leaves the previous
-      // cached cards untouched — panels degrade to stale-then-absent.
-      const capabilities = this.client.helloOk?.features?.capabilities;
-      if (
-        hasCapability(capabilities, PROGRESS_CARD_CAPABILITY) &&
-        hasMethod(this.client.helloOk, PROGRESS_CARD_METHOD)
-      ) {
-        const sessionKeys = this.topSessionKeys(PROGRESS_CARD_FETCH_LIMIT);
-        const fetched = await Promise.all(
-          sessionKeys.map(async (sessionKey) => {
-            const raw = await this.callIfAvailable(PROGRESS_CARD_METHOD, {
-              sessionKey,
-            });
-            return this.safeNormalize("progressCard", raw, (d) =>
-              normalizeProgressCard(d, sessionKey),
-            );
-          }),
-        );
-        const cards: Record<string, ProgressCard> = {};
-        for (const card of fetched) {
-          if (card) cards[card.sessionKey] = card;
-        }
-        this.cache.progressCards = cards;
+      if (results.some(([, value]) => value !== undefined)) {
+        this.cache.lastSuccessfulSnapshotAt = now;
+        this.cache.stale = false;
+      } else {
+        this.cache.stale = true;
       }
-
-      // --- Phase 3 read-only panels (gateway ≥ 2026.9) ---
-      // Gated individually by callIfAvailable on the advertised method
-      // surface; absent methods yield null → panels render empty state.
-      const [
-        usageTimeseries,
-        nodeFleet,
-        stability,
-        auditTimeline,
-        configSchema,
-        skillProposals,
-      ] = await Promise.all([
-        this.callIfAvailable("sessions.usage.timeseries"),
-        this.callIfAvailable("node.list"),
-        this.callIfAvailable("diagnostics.stability"),
-        this.callIfAvailable("audit.activity.list"),
-        this.callIfAvailable("config.schema"),
-        this.callIfAvailable("skills.proposals.list"),
-      ]);
-
-      const nUsageTimeseries = this.safeNormalize(
-        "usageTimeseries",
-        usageTimeseries,
-        normalizeUsageTimeseries,
-      );
-      const nNodeFleet = this.safeNormalize(
-        "nodeFleet",
-        nodeFleet,
-        normalizeNodeFleet,
-      );
-      const nStability = this.safeNormalize(
-        "stability",
-        stability,
-        normalizeStability,
-      );
-      const nAuditTimeline = this.safeNormalize(
-        "auditTimeline",
-        auditTimeline,
-        normalizeAuditTimeline,
-      );
-      const nConfigSchema = this.safeNormalize(
-        "configSchema",
-        configSchema,
-        normalizeConfigSchema,
-      );
-      const nSkillProposals = this.safeNormalize(
-        "skillProposals",
-        skillProposals,
-        normalizeSkillProposals,
-      );
-
-      if (nUsageTimeseries !== undefined)
-        this.cache.usageTimeseries = nUsageTimeseries;
-      if (nNodeFleet !== undefined) this.cache.nodeFleet = nNodeFleet;
-      if (nStability !== undefined) this.cache.stability = nStability;
-      if (nAuditTimeline !== undefined)
-        this.cache.auditTimeline = nAuditTimeline;
-      if (nConfigSchema !== undefined) this.cache.configSchema = nConfigSchema;
-      if (nSkillProposals !== undefined)
-        this.cache.skillProposals = nSkillProposals;
 
       // Publish hints captured during THIS refresh (after the last RPC, so the
       // admin-scope phase-3 calls count), then reset for the next: a hint that

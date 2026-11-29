@@ -9,19 +9,12 @@ interface Props {
 const { themes, activeId } = Astro.props;
 ---
 
-<form
-  class="fixed right-3 top-3 z-50 print:hidden"
-  aria-label="Theme"
-  data-cs-theme-switcher
->
-  <label
-    for="cs-theme-select"
-    class="mr-1 text-[10px] uppercase tracking-[0.18em] text-terminal-muted"
-  >theme</label>
+<form class="print:hidden" aria-label="Theme" data-cs-theme-switcher>
+  <label for="cs-theme-select" class="sr-only">Theme</label>
   <select
     id="cs-theme-select"
     name="cs-theme"
-    class="terminal-button bg-terminal-surface-2 px-2 py-1 text-[11px]"
+    class="terminal-input"
     autocomplete="off"
     aria-label="Select dashboard theme"
   >
