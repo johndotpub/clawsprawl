@@ -17,8 +17,11 @@ export interface PublicSnapshot {
   lastUpdatedAt: string | null;
   lastSuccessfulSnapshotAt: string | null;
   stale: boolean;
-  /** Gateway shutdown notice (reason + restart ETA) so visitors see restarts. */
-  shutdown: DashboardSnapshot["shutdown"];
+  /**
+   * Gateway restart notice, ETA only: the gateway's `reason` is free text
+   * (can carry error detail), so it never reaches anonymous viewers.
+   */
+  shutdown: { restartExpectedMs?: number } | null;
   summary: FleetSummary;
 }
 
@@ -29,7 +32,11 @@ export function buildPublicSnapshot(snapshot: DashboardSnapshot): PublicSnapshot
     lastUpdatedAt: snapshot.lastUpdatedAt,
     lastSuccessfulSnapshotAt: snapshot.lastSuccessfulSnapshotAt,
     stale: snapshot.stale,
-    shutdown: snapshot.shutdown,
+    shutdown: snapshot.shutdown
+      ? snapshot.shutdown.restartExpectedMs !== undefined
+        ? { restartExpectedMs: snapshot.shutdown.restartExpectedMs }
+        : {}
+      : null,
     summary: buildFleetSummary(snapshot),
   };
 }

@@ -119,15 +119,27 @@ describe("private renderers compose the detail views", () => {
 });
 
 describe("header KPIs", () => {
+  const live = { summary, stale: false, connectionState: "connected" as const };
+
   it("summarizes the fleet in one line each", () => {
-    expect(summarizeKpis(summary)).toEqual({
+    expect(summarizeKpis(live)).toEqual({
       status: ["warn", "degraded"],
       agents: "2 agents · 1 busy",
       channels: "1/2 channels up",
       cron: "2/3 jobs healthy",
     });
-    expect(summarizeKpis(null).status).toEqual(["muted", "unknown"]);
-    expect(announceFleet(summary)).toBe("Fleet degraded. 2 agents · 1 busy. 1/2 channels up. 2/3 jobs healthy.");
+    expect(summarizeKpis({ ...live, summary: null }).status).toEqual(["muted", "unknown"]);
+    expect(announceFleet(live)).toBe("Fleet degraded. 2 agents · 1 busy. 1/2 channels up. 2/3 jobs healthy.");
+  });
+
+  it("reads stale once the browser loses the data, instead of repeating the last verdict", () => {
+    const healthy = { ...live, summary: { ...summary, status: "ok" as const } };
+    expect(summarizeKpis(healthy).status).toEqual(["ok", "operational"]);
+    expect(summarizeKpis({ ...healthy, stale: true }).status).toEqual(["warn", "stale"]);
+    expect(summarizeKpis({ ...healthy, connectionState: "error" }).status).toEqual(["warn", "stale"]);
+    // A worse server verdict is kept.
+    const down = { ...live, summary: { ...summary, status: "down" as const }, stale: true };
+    expect(summarizeKpis(down).status).toEqual(["error", "offline"]);
   });
 });
 

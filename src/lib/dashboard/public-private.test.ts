@@ -107,6 +107,15 @@ describe("buildPublicSnapshot", () => {
   });
 });
 
+describe("public shutdown notice", () => {
+  it("carries the restart ETA but never the gateway's free-text reason", () => {
+    const withReason = makeSnapshot({ shutdown: { reason: "OOM in /srv/secret/worker", restartExpectedMs: 30_000 } });
+    expect(buildPublicSnapshot(withReason).shutdown).toEqual({ restartExpectedMs: 30_000 });
+    expect(buildPublicSnapshot(makeSnapshot({ shutdown: { reason: "x" } })).shutdown).toEqual({});
+    expect(buildPublicSnapshot(makeSnapshot()).shutdown).toBeNull();
+  });
+});
+
 describe("buildFleetSummary", () => {
   const summary = buildFleetSummary(makeSnapshot());
 
