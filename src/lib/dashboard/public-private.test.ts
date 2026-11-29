@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildPrivateEvent, buildPrivateSnapshot, buildPublicSnapshot } from "./public-private";
 import { buildFleetSummary } from "./summary";
+import { normalizeAgents } from "./adapters";
 import type { DashboardSnapshot } from "../gateway/server-service";
 import type { EventFrame } from "../gateway/types";
 
@@ -147,6 +148,22 @@ describe("buildFleetSummary", () => {
     expect(buildFleetSummary(healthy).status).toBe("ok");
     expect(buildFleetSummary({ ...healthy, connectionState: "reconnecting" }).status).toBe("down");
     expect(buildFleetSummary({ ...healthy, lastSuccessfulSnapshotAt: null }).status).toBe("unknown");
+  });
+});
+
+describe("agent identity through the real normalizer", () => {
+  it("keeps identity emoji/name from agents.list so the status page can show them", () => {
+    const agents = normalizeAgents({
+      agents: [
+        { id: "ceo", identity: { name: "CEO", emoji: "🦞", theme: "ignored", avatar: "/private/a.png" } },
+        { id: "ops", emoji: "🛠️" },
+        { id: "bare" },
+      ],
+    });
+    expect(agents[0]?.identity).toEqual({ name: "CEO", emoji: "🦞" });
+    const summary = buildFleetSummary(makeSnapshot({ agents, sessions: [], activeRunIds: [] }));
+    expect(summary.agents.map((a) => a.emoji)).toEqual(["🦞", "🛠️", undefined]);
+    expect(summary.agents[0]?.name).toBe("CEO");
   });
 });
 

@@ -125,12 +125,20 @@ export function normalizeAgents(payload: unknown): AgentSummary[] {
   const source = unwrapEnvelope(payload, "agents");
   return source
     .map((entry) => asRecord(entry))
-    .map((entry, index) => ({
-      id: asString(entry.id, `agent-${index}`),
-      ...optionalString("name", entry.name),
-      ...(entry.model !== undefined ? { model: entry.model } : {}),
-      ...optionalString("workspace", entry.workspace),
-    })) as AgentSummary[];
+    .map((entry, index) => {
+      // Display identity (OpenClaw agents.list `identity: { name, emoji }`):
+      // only the two display strings are kept; they feed the status page.
+      const identity = asRecord(entry.identity);
+      const display = { ...optionalString("name", identity.name), ...optionalString("emoji", identity.emoji) };
+      return {
+        id: asString(entry.id, `agent-${index}`),
+        ...optionalString("name", entry.name),
+        ...(entry.model !== undefined ? { model: entry.model } : {}),
+        ...optionalString("workspace", entry.workspace),
+        ...optionalString("emoji", entry.emoji),
+        ...(Object.keys(display).length > 0 ? { identity: display } : {}),
+      };
+    }) as AgentSummary[];
 }
 
 /**
