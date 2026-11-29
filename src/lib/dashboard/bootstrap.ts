@@ -347,6 +347,9 @@ export function initGatewayDashboard(
       // pi-lens-ignore: ast-grep:no-inner-html, ts-xss-dom-sink
       if (el) (el as HTMLElement).innerHTML = skeleton;
     }
+    // The DOM no longer matches the render cache; without this, a panel whose
+    // first (pre-skeleton) render is unchanged stays stuck on its skeleton.
+    panelCache.clear();
   }
 
   function scheduleRefresh(): void {
