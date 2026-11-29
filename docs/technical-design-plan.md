@@ -245,7 +245,7 @@ Removed/renamed upstream (do not call): `node.pair.request` / `node.pair.verify`
 ### Protocol Version Tracking
 
 - OpenClaw 2026.9.4 ships **protocol v4** (clawsprawl's current baseline; gateway `PROTOCOL_VERSION = 4` verified in the installed build 2026-09-14).
-- Protocol **v5 is on `main` (unreleased)** and will be a hard break for v4-only clients. clawsprawl negotiates `minProtocol: 3, maxProtocol: 4` by default; `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` opts into v5 negotiation without a code change. When v5 ships, raise `MIN_PROTOCOL_VERSION` and coordinate the client + Gateway upgrade together.
+- Protocol **v5 is on `main` (unreleased)** and will be a hard break for v4-only clients. clawsprawl negotiates `minProtocol: 4, maxProtocol: 4` by default (operator clients must send 4); `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` opts into v5 negotiation without a code change. When v5 ships, raise `MIN_PROTOCOL_VERSION` and coordinate the client + Gateway upgrade together.
 - Handshake/auth contract (v2026.8.1): device-proof signatures use the **gateway-issued challenge timestamp**; reconnect event-sequence baselines reset per replacement WebSocket (this client implements no seq-gap recovery — see `client.ts`).
 
 ## Active Roadmap (v0.42.76)

@@ -91,7 +91,7 @@ cat <<'EOF' > /tmp/gateway-connect.json
   "id": "connect-1",
   "method": "connect",
   "params": {
-    "minProtocol": 3,
+    "minProtocol": 4,
     "maxProtocol": 4,
     "client": {
       "id": "openclaw-control-ui",
