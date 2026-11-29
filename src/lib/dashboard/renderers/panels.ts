@@ -52,7 +52,7 @@ export function renderEventRows(
     .slice(0, 20)
     .map((event) => {
       const eventPayload = (event.payload ?? {}) as Record<string, unknown>;
-      const timestamp = extractTimestamp(eventPayload, event.seq);
+      const timestamp = extractTimestamp(eventPayload, event.receivedAt);
       const eventName = asString(event.event, "event");
       const preview = formatEventPreview(event);
       return rowWithDetail(
@@ -566,7 +566,7 @@ export function renderPermissionActivityRows(state: DashboardState): string {
       const tool = asString(payload.tool, asString(payload.toolName, ""));
       const action = asString(payload.action, "");
       const result = asString(payload.result, asString(payload.response, ""));
-      const timestamp = extractTimestamp(payload, event.seq);
+      const timestamp = extractTimestamp(payload, event.receivedAt);
 
       const isRequested = eventName.endsWith(".requested");
       const tone: "ok" | "warn" | "muted" = isRequested
@@ -601,7 +601,7 @@ export function renderToolExecutionRows(state: DashboardState): string {
       const success = payload.success === true || payload.ok === true;
       const error = asString(payload.error, "");
       const status = asString(payload.status, "");
-      const timestamp = extractTimestamp(payload, event.seq);
+      const timestamp = extractTimestamp(payload, event.receivedAt);
 
       const isRunning = status === "running" || status === "pending";
       const tone: "ok" | "error" | "warn" = isRunning
@@ -676,7 +676,7 @@ export function renderFileTrackingRows(state: DashboardState): string {
       const payload = (event.payload ?? {}) as Record<string, unknown>;
       const filePath = asString(payload.path, asString(payload.file, ""));
       const action = eventName.replace("file.", "");
-      const timestamp = extractTimestamp(payload, event.seq);
+      const timestamp = extractTimestamp(payload, event.receivedAt);
 
       const eventParts: string[] = [tag(timestamp), badge("muted", action)];
       if (filePath) eventParts.push(label(filePath));
@@ -844,7 +844,7 @@ export function renderNodeFleetRows(nodes: NodeFleetEntry[] | null): string {
     );
     if (node.lastSeenAtMs) parts.push(muted(formatAge(node.lastSeenAtMs)));
     const detail = node.hostStats
-      ? `<div class="text-terminal-muted">mem: ${formatBytesToGb(node.hostStats.memoryFreeBytes)} free of ${formatBytesToGb(node.hostStats.memoryTotalBytes)} · cpus: ${asString(node.hostStats.cpuCount, "n/a")}</div>`
+      ? `<div class="text-terminal-muted">mem: ${formatBytesToGb(node.hostStats.memoryFreeBytes)} free of ${formatBytesToGb(node.hostStats.memoryTotalBytes)} · cpus: ${typeof node.hostStats.cpuCount === "number" ? node.hostStats.cpuCount : "n/a"}</div>`
       : "";
     return detail ? rowWithDetail(parts, detail) : row(parts, "stack");
   });
