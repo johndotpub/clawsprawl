@@ -7,7 +7,7 @@
  */
 import { formatTokenCount } from "../adapters";
 import type { DashboardState } from "../store";
-import type { FleetStatus, FleetSummary } from "../summary";
+import type { FleetStatus } from "../summary";
 import {
   renderChannelsStatusRows,
   renderCronRows,
