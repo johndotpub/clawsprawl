@@ -63,9 +63,10 @@ function summarizeAgents(snapshot: DashboardSnapshot): FleetAgent[] {
     }, undefined);
     const identity = (agent.identity ?? {}) as Record<string, unknown>;
     const emoji = asString(identity.emoji, asString(agent.emoji, ""));
+    const name = asString(agent.name, asString(identity.name, ""));
     return {
       id: agent.id,
-      ...(agent.name ? { name: agent.name } : {}),
+      ...(name ? { name } : {}),
       ...(emoji ? { emoji } : {}),
       busy: busy.has(agent.id),
       ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
