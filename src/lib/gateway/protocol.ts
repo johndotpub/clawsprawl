@@ -78,9 +78,9 @@ export function buildRequest(
 /**
  * Current protocol version supported by this client.
  *
- * OpenClaw gateways ≥ 2026.5.17 require protocol v4 (`MIN_CLIENT_PROTOCOL_VERSION = 4`).
- * We send a negotiation range `minProtocol: 3, maxProtocol: 4` so the server can pick v4
- * while remaining tolerant of a v3-era server during local dev fallbacks.
+ * OpenClaw gateways ≥ 2026.5.17 require protocol v4 (`MIN_CLIENT_PROTOCOL_VERSION = 4`),
+ * and the gateway docs require operator clients to send `minProtocol: 4`. v3 servers
+ * are no longer supported (OpenClaw 2026.9+ protocol docs).
  *
  * v4 introduces chat-delta semantics (`deltaText`, `replace` flag on `chat`/`agent` events);
  * clawsprawl buckets these events but does not render full transcript deltas yet.
@@ -88,7 +88,7 @@ export function buildRequest(
 export const PROTOCOL_VERSION = 4;
 
 /** Lowest protocol version this client can negotiate. */
-export const MIN_PROTOCOL_VERSION = 3;
+export const MIN_PROTOCOL_VERSION = 4;
 
 /** Client version string sent in ConnectParams during handshake. */
 export const CLIENT_VERSION = __PACKAGE_VERSION__ as string;
