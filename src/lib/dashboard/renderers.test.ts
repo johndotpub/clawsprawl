@@ -30,7 +30,6 @@ import {
   renderSkillProposalRows,
   renderStatusRows,
   renderStabilityRows,
-  renderTaskLedgerRows,
   renderToolCatalogRows,
   renderToolExecutionRows,
   renderUsageCostRows,
@@ -42,7 +41,6 @@ import {
   normalizeNodeFleet,
   normalizeSkillProposals,
   normalizeStability,
-  normalizeTaskLedger,
   normalizeUsageTimeseries,
   normalizeProgressCard,
 } from "./adapters";
@@ -81,7 +79,6 @@ const baseState: DashboardState = {
   scopeHints: [],
   progressCards: {},
   activeRunIds: [],
-  taskLedger: null,
   usageTimeseries: null,
   nodeFleet: null,
   stability: null,
@@ -100,6 +97,16 @@ describe("dashboard renderers", () => {
 
   it("maps known events to filter buckets", () => {
     expect(eventBucket("cron")).toBe("cron");
+    // OpenClaw 2026.9.5 to 2026.11.10 events no longer fall into "other"
+    expect(eventBucket("cron.inventory.changed")).toBe("cron");
+    expect(eventBucket("models.snapshot")).toBe("config");
+    expect(eventBucket("plugins.changed")).toBe("config");
+    expect(eventBucket("agent.identity.changed")).toBe("config");
+    expect(eventBucket("gateway.suspension")).toBe("shutdown");
+    expect(eventBucket("socket.drain")).toBe("session");
+    expect(eventBucket("sessions.processes.changed")).toBe("session");
+    expect(eventBucket("progressCard.changed")).toBe("session");
+    expect(eventBucket("board.card.moved")).toBe("session");
     expect(eventBucket("session.message")).toBe("message");
     expect(eventBucket("session.tool")).toBe("tool");
     expect(eventBucket("exec.approval.requested")).toBe("permission");
@@ -1773,66 +1780,6 @@ describe("dashboard renderers", () => {
   });
 
   // --- Phase 3 panels (gateway >= 2026.9, method-gated) ---
-
-  describe("normalizeTaskLedger", () => {
-    it("normalizes a valid tasks.list payload", () => {
-      const rows = normalizeTaskLedger([
-        {
-          id: "t1",
-          name: "Deploy gateway",
-          status: "running",
-          priority: "high",
-        },
-        { id: "t2", title: "Review PRs", status: "pending" },
-      ]);
-      expect(rows).toHaveLength(2);
-      expect(rows[0]).toEqual({
-        id: "t1",
-        name: "Deploy gateway",
-        status: "running",
-        priority: "high",
-      });
-      expect(rows[1]).toEqual({
-        id: "t2",
-        name: "Review PRs",
-        title: "Review PRs",
-        status: "pending",
-      });
-    });
-
-    it("tolerates object-wrapped payloads and skips malformed entries", () => {
-      const rows = normalizeTaskLedger({
-        tasks: ["garbage", { id: "t1", status: "done" }],
-      });
-      expect(rows).toHaveLength(1);
-      expect(rows[0]?.status).toBe("done");
-    });
-
-    it("falls back id -> name -> title and drops empty optionals", () => {
-      const rows = normalizeTaskLedger([
-        { title: "Only title", status: "queued" },
-      ]);
-      expect(rows[0]?.id).toBe("Only title");
-      expect(rows[0]?.name).toBe("Only title"); // name falls back to title
-      expect(rows[0]?.priority).toBeUndefined();
-    });
-  });
-
-  describe("renderTaskLedgerRows", () => {
-    it("renders tasks with status badges and empty state", () => {
-      const html = renderTaskLedgerRows([
-        { id: "t1", name: "Deploy", status: "running" },
-        { id: "t2", name: "Fix", status: "blocked" },
-      ]);
-      expect(html).toContain("Deploy");
-      expect(html).toContain("running");
-      expect(html).toContain("Fix");
-    });
-
-    it("renders empty state for null", () => {
-      expect(renderTaskLedgerRows(null)).toContain("No task data loaded.");
-    });
-  });
 
   describe("normalizeUsageTimeseries + renderUsageTimeseriesRows", () => {
     it("normalizes ts/tokens/cost with date fallback and malformed skip", () => {

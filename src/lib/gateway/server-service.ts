@@ -39,7 +39,6 @@ import {
   normalizeSkillsStatus,
   normalizeStability,
   normalizeStatus,
-  normalizeTaskLedger,
   normalizeToolsCatalog,
   normalizeUsageCost,
   normalizeUsageStatus,
@@ -57,10 +56,9 @@ import type {
   SessionDetailEntry,
   SkillProposalEntry,
   StabilityEntry,
-  TaskLedgerEntry,
   UsageTimeseriesEntry,
 } from "./types";
-import { CLIENT_VERSION } from "./protocol";
+import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
 import {
   DASHBOARD_CAPABILITIES,
   hasCapability,
@@ -75,6 +73,24 @@ const PROGRESS_CARD_METHOD = "progressCard.get";
 const PROGRESS_CARD_FETCH_LIMIT = 20;
 
 /** Parse comma-separated gateway scopes from env into a trimmed array. */
+/**
+ * Read methods the gateway serves but never lists in `features.methods`, so
+ * the advertised-surface gate would skip them forever. Called anyway; a
+ * gateway lacking one answers UNKNOWN_METHOD, which resolves to null.
+ */
+const UNADVERTISED_READ_METHODS = new Set(["sessions.usage.timeseries"]);
+
+/**
+ * Run activity of one session row: `true` running, `false` idle, `undefined`
+ * unknown. `hasActiveRun` is authoritative; a present `activeRunIds` array
+ * is the exact set (empty proves idle); `null`/omitted means unavailable.
+ */
+function isSessionRunning(row: Record<string, unknown>): boolean | undefined {
+  if (typeof row.hasActiveRun === "boolean") return row.hasActiveRun;
+  if (Array.isArray(row.activeRunIds)) return row.activeRunIds.length > 0;
+  return undefined;
+}
+
 function parseGatewayScopes(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
   const scopes = value
@@ -90,7 +106,7 @@ function parseGatewayScopes(value: string | undefined): string[] | undefined {
  * OpenClaw `main` tracks protocol v5 (unreleased); the dashboard ships v4 by
  * default. When a v5 release ships, set `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` to
  * negotiate v5 without a code change. Returns the integer for values >=
- * `MIN_PROTOCOL_VERSION` (3); returns `undefined` for non-numeric/empty/out-of-
+ * `MIN_PROTOCOL_VERSION`; returns `undefined` for non-numeric/empty/out-of-
  * range input, in which case the caller falls back to the compiled
  * `PROTOCOL_VERSION` via `options.maxProtocol ?? PROTOCOL_VERSION`.
  */
@@ -99,7 +115,7 @@ export function parseMaxProtocol(
 ): number | undefined {
   if (!value) return undefined;
   const parsed = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < 3) return undefined;
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_PROTOCOL_VERSION) return undefined;
   return parsed;
 }
 
@@ -113,6 +129,8 @@ export const SERVICE_CONFIG = {
   REFRESH_INTERVAL_MS: 120_000,
   /** Debounce window for event-driven cache invalidation (ms). */
   EVENT_INVALIDATION_DEBOUNCE_MS: 500,
+  /** Retry delay after a retryable initial-connect failure without `retryAfterMs`. */
+  INIT_RETRY_DELAY_MS: 5_000,
   /** Maximum events retained in the server-side ring buffer. */
   MAX_EVENTS: 500,
   /** Default gateway WebSocket URL. */
@@ -171,8 +189,6 @@ export interface DashboardSnapshot {
   progressCards: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events (omission = no change, null = none). */
   activeRunIds: string[];
-  /** Task ledger rows from `tasks.list` (read-only panel, gateway ≥ 2026.9). */
-  taskLedger: TaskLedgerEntry[] | null;
   /** Usage/cost timeseries buckets from `sessions.usage.timeseries` (read-only panel). */
   usageTimeseries: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (read-only panel). */
@@ -215,6 +231,8 @@ export class GatewayServerService {
   private client: GatewayClient;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private invalidationTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Pending retry after a retryable initial-connect failure. */
+  private initRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshInFlight = false;
   /** A refresh was requested while one was in flight; run once more after. */
   private refreshPending = false;
@@ -265,7 +283,6 @@ export class GatewayServerService {
     scopeHints: [],
     progressCards: {},
     activeRunIds: [],
-    taskLedger: null,
     usageTimeseries: null,
     nodeFleet: null,
     stability: null,
@@ -445,10 +462,37 @@ export class GatewayServerService {
             "pending pairing on the gateway with `openclaw devices approve <id>`).",
         );
       }
+      // OpenClaw >= 2026.9.7: the device is paired but holds no operator role.
+      // Not a credential problem, so retrying is fine once an admin grants it.
+      if ((err as { code?: unknown })?.code === "OPERATOR_ACCESS_DENIED" || /OPERATOR_ACCESS_DENIED/.test(msg)) {
+        console.warn(
+          "[clawsprawl:server] gateway denied operator access for this device. " +
+            "Ask a gateway admin to grant it an operator role (operator.read is enough).",
+        );
+      }
       console.warn("[clawsprawl:server] gateway bootstrap failed:", err);
       this.cache.connectionState = "error";
       this.initialized = false;
+      this.scheduleInitRetry(err);
     }
+  }
+
+  /**
+   * A retryable failure on the FIRST connect (e.g. UNAVAILABLE
+   * `startup-sidecars` while the gateway boots) gets one scheduled retry,
+   * honoring `retryAfterMs`. Without it the service waited for the next HTTP
+   * request to try again, so an unwatched dashboard never recovered. The
+   * client's own reconnect loop only starts after a first successful connect.
+   */
+  private scheduleInitRetry(err: unknown): void {
+    const { retryable, retryAfterMs } = (err ?? {}) as { retryable?: unknown; retryAfterMs?: unknown };
+    if (retryable !== true || this.initRetryTimer) return;
+    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : SERVICE_CONFIG.INIT_RETRY_DELAY_MS;
+    this.initRetryTimer = setTimeout(() => {
+      this.initRetryTimer = null;
+      void this.initialize();
+    }, delay);
+    this.initRetryTimer.unref?.();
   }
 
   /**
@@ -553,27 +597,37 @@ export class GatewayServerService {
   }
 
   /**
-   * Apply `activeRunIds` snapshot/delta semantics from a `sessions.changed`
-   * event payload into the cache.
+   * Track which sessions are running from a `sessions.changed` event.
+   * `cache.activeRunIds` holds SESSION KEYS with an active run.
    *
-   * Semantics (docs: gateway/protocol/rpc-bootstrap-and-events.md):
-   * - field **omitted** → no change — the previous value is RETAINED (do not
-   *   clear; sessions.changed fires for reasons unrelated to runs),
-   * - explicit **`null`** → no active runs — clears the cache to `[]`,
-   * - **array** (of session keys) → replaces the cached active-run list.
-   *   Non-string entries are filtered out.
+   * - OpenClaw ≥ 2026.9.5: keyed events carry the row in `payload.session`.
+   *   Its `hasActiveRun` (authoritative), or failing that a present
+   *   `activeRunIds` array (empty = idle), sets that one key. `null` or an
+   *   omitted field means "unknown / unchanged": keep the cached state.
+   * - Rowless or keyless events are invalidations; the debounced refresh that
+   *   every event schedules re-derives activity from `sessions.list`.
+   * - Legacy (≤ 2026.9.4): a top-level `activeRunIds` array of session keys
+   *   replaces the set; top-level `null` clears it.
    */
   private applyActiveRunIdsDelta(payload: unknown): void {
     if (typeof payload !== "object" || payload === null) return;
     const record = payload as Record<string, unknown>;
-    // Omission = no change — only act when the field is present.
+
+    if (typeof record.session === "object" && record.session !== null) {
+      const row = record.session as Record<string, unknown>;
+      const key = typeof row.key === "string" ? row.key : record.sessionKey;
+      const running = isSessionRunning(row);
+      if (typeof key !== "string" || running === undefined) return;
+      const others = this.cache.activeRunIds.filter((k) => k !== key);
+      this.cache.activeRunIds = running ? [...others, key] : others;
+      return;
+    }
+
     if (!("activeRunIds" in record)) return;
     const value = record.activeRunIds;
     if (value === null) {
       this.cache.activeRunIds = [];
-      return;
-    }
-    if (Array.isArray(value)) {
+    } else if (Array.isArray(value)) {
       this.cache.activeRunIds = value.filter(
         (id): id is string => typeof id === "string",
       );
@@ -645,7 +699,11 @@ export class GatewayServerService {
    * unavailable so calls resolve null immediately instead of erroring.
    */
   private canCall(method: string): boolean {
-    return this.client.availableMethods?.includes(method) ?? false;
+    if (this.client.connectionState !== "connected") return false;
+    return (
+      UNADVERTISED_READ_METHODS.has(method) ||
+      (this.client.availableMethods?.includes(method) ?? false)
+    );
   }
 
   /**
@@ -860,6 +918,13 @@ export class GatewayServerService {
       if (nSessions !== undefined) {
         this.cache.sessions = nSessions;
         this.cache.sessionsByAgent = countSessionsByAgent(nSessions);
+        // Snapshot rows are authoritative for run activity (`hasActiveRun`);
+        // a row whose activity is unknown keeps its previous state rather
+        // than reading as idle. Keys no longer listed drop out.
+        const wasRunning = new Set(this.cache.activeRunIds);
+        this.cache.activeRunIds = nSessions
+          .filter((row) => isSessionRunning(row) ?? wasRunning.has(row.key))
+          .map((row) => row.key);
       }
       if (nSessionDetails !== undefined)
         this.cache.sessionDetails = nSessionDetails;
@@ -916,7 +981,6 @@ export class GatewayServerService {
       // Gated individually by callIfAvailable on the advertised method
       // surface; absent methods yield null → panels render empty state.
       const [
-        taskLedger,
         usageTimeseries,
         nodeFleet,
         stability,
@@ -924,7 +988,6 @@ export class GatewayServerService {
         configSchema,
         skillProposals,
       ] = await Promise.all([
-        this.callIfAvailable("tasks.list"),
         this.callIfAvailable("sessions.usage.timeseries"),
         this.callIfAvailable("node.list"),
         this.callIfAvailable("diagnostics.stability"),
@@ -933,11 +996,6 @@ export class GatewayServerService {
         this.callIfAvailable("skills.proposals.list"),
       ]);
 
-      const nTaskLedger = this.safeNormalize(
-        "taskLedger",
-        taskLedger,
-        normalizeTaskLedger,
-      );
       const nUsageTimeseries = this.safeNormalize(
         "usageTimeseries",
         usageTimeseries,
@@ -969,7 +1027,6 @@ export class GatewayServerService {
         normalizeSkillProposals,
       );
 
-      if (nTaskLedger !== undefined) this.cache.taskLedger = nTaskLedger;
       if (nUsageTimeseries !== undefined)
         this.cache.usageTimeseries = nUsageTimeseries;
       if (nNodeFleet !== undefined) this.cache.nodeFleet = nNodeFleet;
@@ -1001,6 +1058,10 @@ export class GatewayServerService {
 
   /** Tear down all connections, timers, and listeners. Call on server shutdown. */
   destroy(): void {
+    if (this.initRetryTimer) {
+      clearTimeout(this.initRetryTimer);
+      this.initRetryTimer = null;
+    }
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;

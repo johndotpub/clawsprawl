@@ -60,7 +60,7 @@ protocol changes P1–P20). The items that touch ClawSprawl specifically:
 ### 1.2 Protocol surfaces ClawSprawl must stay ahead of
 
 - **Wire protocol v5 is coming** and is a documented hard break for v4-only clients. ClawSprawl
-  negotiates `minProtocol: 3, maxProtocol: 4` today with the `OPENCLAW_GATEWAY_MAX_PROTOCOL`
+  negotiates `minProtocol: 4, maxProtocol: 4` today (minimum raised from 3 in the 2026.11 catch-up, §6a) with the `OPENCLAW_GATEWAY_MAX_PROTOCOL`
   escape hatch (`server-service.ts:211`). v5 is **not yet released** (gateway `PROTOCOL_VERSION = 4`
   confirmed in the installed build) — this is a *watch item*, not work to do now.
 - **`connect.challenge` → v3 device signature** is still the current contract (no-challenge
@@ -203,7 +203,7 @@ Prioritized from `docs/research/clawsprawl-project-analysis.md` §5.2 (F1–F22 
 
 | Priority | Feature | Gateway surface | Why |
 |---|---|---|---|
-| **P1** | **Task Ledger panel** | `tasks.list/get/history` (+`dismiss/retry` later) | Largest gap: `status.tasks` shows "4 active · 33 issues · 374 tracked" but resolves only counts. Operational board for a fleet. |
+| ~~P1~~ | ~~Task Ledger panel~~ | ~~`tasks.list/get/history`~~ | **Retired**: OpenClaw 2026.9.7 removed Tasks/TaskFlow (see §6a). Background-work successors are `cron.history` and `sessions.processes.list`. |
 | **P1** | **Session Usage & Cost Timeseries** | `sessions.usage`, `.timeseries`, `.logs` | Dashboard already renders cost totals; timeseries gives per-agent spend attribution — the actual decision input. |
 | **P2** | **Node Fleet panel** | `node.list/describe/pair.list`, events `node.presence*`, `node.hostStats` | Turns single-gateway view into fleet view; makes the family's multi-host topology visible. |
 | **P2** | **Gateway Stability panel** | `diagnostics.stability`, `diagnostics.lanes` | Bounded incident triage feed; complements the event ring buffer. |
@@ -273,6 +273,29 @@ Tier 4: ongoing watch + weekly live-e2e CI job
 - Public snapshot redactions verified (`sessions: []`, `presence: []`, `configData: null`)
 - `npm run audit:prod` clean (enforced by CI)
 - Docs coverage gate ≥98% maintained
+
+## 6a. 2026.9.5 → 2026.11.12 catch-up (2026-11-29)
+
+Source: `docs/research/oc-releases-since-2026.9.4.md` (26 releases, sourced from the upstream
+repo's `docs/` at tags v2026.9.4 and v2026.11.12). Wire protocol is still v4; every hello-ok change
+is additive, so nothing broke the connection. Adopted:
+
+| Item | Since | Change |
+|---|---|---|
+| Tasks/TaskFlow removed (`tasks.*`, `task` event) | 2026.9.7 | Task Ledger panel retired |
+| `sessions.changed` nested `session` rows; `activeRunIds` per row, `null` = unknown | 2026.9.5 / 11.5 | Run activity from `hasActiveRun` / exact run-ID set; seeded from `sessions.list` rows |
+| `sessions.usage.timeseries` never advertised | pre-existing | Unadvertised-read allowlist |
+| Gateway connect deadline 30 s | 2026.10.10 | Client `connectTimeoutMs` 10 s → 30 s |
+| Operator clients must send `minProtocol: 4` | docs | `MIN_PROTOCOL_VERSION` 3 → 4 |
+| `system-presence` one row per connection | 2026.11.5 | Rows collapsed per `deviceId` / `instanceId` |
+| `retryAfterMs` on retryable `UNAVAILABLE` | 2026.10.5 | Reconnect backoff floor |
+| `OPERATOR_ACCESS_DENIED` | 2026.9.7 | Actionable "grant an operator role" hint |
+| New events (`cron.inventory.changed`, `models.snapshot`, `plugins.changed`, `agent.identity.changed`, `gateway.suspension`, `socket.drain`, `sessions.processes.changed`, `progressCard.changed`, `board.*`) | 9.5 – 11.10 | Activity-feed buckets |
+| `canvasHostUrl` retired; `server.commit` / `builtAt` added | 9.7 / 11.10 | Types |
+
+Deliberately **not** adopted: `presence-deltas` / `session-row-deltas` (need patch reconciliation,
+no win on loopback) and `health-summary` / `hello-health-on-demand` (would strip the health agents
+and sessions the dashboard renders). `operator.cron` needs no change: cron reads stay `operator.read`.
 
 ## 7. Appendix: source reports
 
