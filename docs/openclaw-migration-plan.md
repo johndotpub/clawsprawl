@@ -60,7 +60,7 @@ protocol changes P1–P20). The items that touch ClawSprawl specifically:
 ### 1.2 Protocol surfaces ClawSprawl must stay ahead of
 
 - **Wire protocol v5 is coming** and is a documented hard break for v4-only clients. ClawSprawl
-  negotiates `minProtocol: 3, maxProtocol: 4` today with the `OPENCLAW_GATEWAY_MAX_PROTOCOL`
+  negotiates `minProtocol: 4, maxProtocol: 4` today (minimum raised from 3 in the 2026.11 catch-up, §6a) with the `OPENCLAW_GATEWAY_MAX_PROTOCOL`
   escape hatch (`server-service.ts:211`). v5 is **not yet released** (gateway `PROTOCOL_VERSION = 4`
   confirmed in the installed build) — this is a *watch item*, not work to do now.
 - **`connect.challenge` → v3 device signature** is still the current contract (no-challenge
