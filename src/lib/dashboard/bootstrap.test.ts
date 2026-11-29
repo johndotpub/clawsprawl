@@ -194,7 +194,7 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    expect(elements.get('fleet-status')?.textContent).toBe('operational');
+    expect(elements.get('fleet-status')?.innerHTML).toContain('operational<');
     expect(elements.get('kpi-agents')?.textContent).toBe('1 agent · 1 busy');
     expect(elements.get('gateway-message')?.textContent).toContain('Fleet operational');
 
@@ -436,12 +436,12 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    expect(elements.get('fleet-status')?.textContent).toBe('unknown');
+    expect(elements.get('fleet-status')?.innerHTML).toContain('unknown<');
 
     const callsBeforeSse = fetchSpy.mock.calls.length;
     eventSources[0]?.emit('snapshot-updated');
     await flushAsyncWork();
     expect(fetchSpy.mock.calls.length).toBeGreaterThan(callsBeforeSse);
-    expect(elements.get('fleet-status')?.textContent).toBe('operational');
+    expect(elements.get('fleet-status')?.innerHTML).toContain('operational<');
   });
 });

@@ -19,7 +19,7 @@ async function waitForLiveData(page: Page): Promise<void> {
   // "connected" only proves the browser reached the SSR server; its gateway
   // snapshot can still be empty on first paint (a zero-agent screenshot
   // shipped on 2026-10-27). Wait for a real, positive agent count.
-  await expect(page.locator('#fleet-status')).not.toHaveText('unknown', { timeout: 20_000 });
+  await expect(page.locator('#fleet-status')).not.toContainText('unknown', { timeout: 20_000 });
   await expect
     .poll(async () => Number.parseInt((await page.locator('#kpi-agents').textContent()) ?? '', 10), {
       timeout: 45_000,

@@ -780,10 +780,18 @@ export class GatewayServerService {
           .map((row) => row.key);
       }
 
+      // callIfAvailable/safeNormalize turn failures into "no data", so the
+      // batch resolves even when every read failed (connected but
+      // unresponsive gateway). Only a refresh that actually obtained data
+      // counts as a successful snapshot; otherwise the cache is stale.
       const now = new Date().toISOString();
       this.cache.lastUpdatedAt = now;
-      this.cache.lastSuccessfulSnapshotAt = now;
-      this.cache.stale = false;
+      if (results.some(([, value]) => value !== undefined)) {
+        this.cache.lastSuccessfulSnapshotAt = now;
+        this.cache.stale = false;
+      } else {
+        this.cache.stale = true;
+      }
 
       // Publish hints captured during THIS refresh (after the last RPC, so the
       // admin-scope phase-3 calls count), then reset for the next: a hint that

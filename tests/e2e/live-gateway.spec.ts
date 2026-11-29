@@ -78,7 +78,7 @@ test.describe('live gateway integration', () => {
   test('homepage renders the public status page by default', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page.locator('#fleet-status')).not.toHaveText('unknown', { timeout: 15_000 });
+    await expect(page.locator('#fleet-status')).not.toContainText('unknown', { timeout: 15_000 });
     await expect(page.locator('#gateway-agent-list li').first()).toBeVisible({ timeout: 5_000 });
 
     for (const id of ['gateway-status-list', 'gateway-health-list', 'gateway-agent-list', 'gateway-cron-list', 'gateway-usage-cost-list', 'gateway-tool-catalog-list', 'gateway-skills-list']) {

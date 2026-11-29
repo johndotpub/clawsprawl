@@ -42,7 +42,8 @@ describe("gateway server service initialization lifecycle", () => {
 
     service.client = {
       connect,
-      call: vi.fn().mockResolvedValue(null),
+      // Gateway answers with (empty) data: a real successful refresh.
+      call: vi.fn().mockResolvedValue({}),
       connectionState: "connected",
     };
 
@@ -295,6 +296,23 @@ describe("gateway server service initialization lifecycle", () => {
     for (const listener of service.client.stateListeners) listener("connected");
     expect(service.getSnapshot().updateAvailable).toBeNull();
     expect(service.getSnapshot().health).toBeNull();
+  });
+
+  it("refreshData does not mark a snapshot fresh when every read failed", async () => {
+    const service = new GatewayServerService() as unknown as {
+      refreshData: () => Promise<void>;
+      cache: { stale: boolean; lastSuccessfulSnapshotAt: string | null };
+      getSnapshot: () => { stale: boolean; lastSuccessfulSnapshotAt: string | null };
+      client: { connectionState: string; availableMethods: string[]; call: ReturnType<typeof vi.fn> };
+    };
+    service.cache.lastSuccessfulSnapshotAt = "2026-11-29T00:00:00.000Z";
+    service.cache.stale = false;
+    // Connected, but every RPC rejects (unresponsive gateway).
+    service.client = { connectionState: "connected", availableMethods: ["status", "agents.list"], call: vi.fn().mockRejectedValue(new Error("timeout")) };
+
+    await service.refreshData();
+    expect(service.getSnapshot().stale).toBe(true);
+    expect(service.getSnapshot().lastSuccessfulSnapshotAt).toBe("2026-11-29T00:00:00.000Z");
   });
 
   it("refreshData publishes scope hints from phase-3 RPCs in the same cycle", async () => {
