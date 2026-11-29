@@ -150,12 +150,58 @@ export function isPrivateViewConfigured(): boolean {
   return config.mode === 'token' && Boolean(config.privateToken);
 }
 
+let insecureModeWarned = false;
+
 function isInsecurePrivateModeEnabled(): boolean {
   const enabled = getAccessConfig().mode === 'insecure';
-  if (enabled) {
+  // Warn once per process: this runs on every private request and every
+  // private SSE heartbeat, so an unconditional warn floods the logs.
+  if (enabled && !insecureModeWarned) {
+    insecureModeWarned = true;
     console.warn('[clawsprawl:auth] WARNING: CLAWSPRAWL_MODE=insecure — private routes are exposed without authentication');
   }
   return enabled;
+}
+
+/**
+ * Private API paths that must stay reachable without a session.
+ * `POST /api/private/session` is how a session is created (it does its own
+ * token check + rate limiting); `DELETE` only clears the caller's cookie.
+ */
+const PRIVATE_AUTH_EXEMPT_PATHS = new Set(['/api/private/session']);
+
+/** Whether the middleware must demand a private session for this path. */
+export function requiresPrivateSession(pathname: string): boolean {
+  if (!pathname.startsWith('/api/private/')) return false;
+  return !PRIVATE_AUTH_EXEMPT_PATHS.has(pathname.replace(/\/+$/, ''));
+}
+
+function isTrustProxyEnabled(): boolean {
+  const raw = process.env.CLAWSPRAWL_TRUST_PROXY;
+  return raw === '1' || raw === 'true';
+}
+
+/**
+ * Resolve the client address used as the auth rate-limit key.
+ *
+ * - No trusted proxy: the socket peer address. Client-supplied headers
+ *   (`X-Forwarded-For`, `X-Real-IP`) are ignored, otherwise an attacker
+ *   rotates them to dodge the lockout.
+ * - Trusted proxy: the RIGHTMOST `X-Forwarded-For` entry, i.e. the hop the
+ *   trusted proxy appended. The leftmost entry is client-controlled.
+ */
+export function resolveClientIp(request: Request, clientAddress?: string): string {
+  if (isTrustProxyEnabled()) {
+    const hops = (request.headers.get('x-forwarded-for') ?? '')
+      .split(',')
+      .map((hop) => hop.trim())
+      .filter(Boolean);
+    const lastHop = hops.at(-1);
+    if (lastHop) return lastHop;
+    const realIp = request.headers.get('x-real-ip')?.trim();
+    if (realIp) return realIp;
+  }
+  return clientAddress?.trim() || 'unknown';
 }
 
 export function isPrivateRouteAllowed(cookies: AstroCookies): boolean {
