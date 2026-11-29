@@ -112,7 +112,7 @@ function parseGatewayScopes(value: string | undefined): string[] | undefined {
  * OpenClaw `main` tracks protocol v5 (unreleased); the dashboard ships v4 by
  * default. When a v5 release ships, set `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` to
  * negotiate v5 without a code change. Returns the integer for values >=
- * `MIN_PROTOCOL_VERSION` (3); returns `undefined` for non-numeric/empty/out-of-
+ * `MIN_PROTOCOL_VERSION`; returns `undefined` for non-numeric/empty/out-of-
  * range input, in which case the caller falls back to the compiled
  * `PROTOCOL_VERSION` via `options.maxProtocol ?? PROTOCOL_VERSION`.
  */
@@ -400,21 +400,19 @@ export class GatewayServerService {
       });
     }
 
-    if (helloOk.snapshot?.presence) {
-      this.cache.presence = normalizePresence(helloOk.snapshot.presence);
-    }
-
-    if (helloOk.snapshot?.health) {
-      this.cache.health = normalizeHealth(helloOk.snapshot.health);
+    // The handshake snapshot describes the gateway we are connected to NOW:
+    // absent values clear the cache, so a reconnect to a different or
+    // upgraded gateway never keeps the previous one's health or update banner.
+    const snapshot = helloOk.snapshot;
+    if (snapshot) {
+      this.cache.presence = snapshot.presence ? normalizePresence(snapshot.presence) : [];
+      this.cache.health = snapshot.health ? normalizeHealth(snapshot.health) : null;
+      this.cache.updateAvailable = snapshot.updateAvailable ?? null;
     }
 
     this.cache.availableMethods = helloOk.features?.methods ?? [];
     this.cache.availableEvents = helloOk.features?.events ?? [];
     this.cache.gatewayCapabilities = helloOk.features?.capabilities ?? [];
-
-    if (helloOk.snapshot?.updateAvailable) {
-      this.cache.updateAvailable = helloOk.snapshot.updateAvailable;
-    }
   }
 
   /**
@@ -748,12 +746,14 @@ export class GatewayServerService {
         if (value !== undefined) cache[field] = value;
       }
 
-      // Derived from sessions.list: per-agent counts and run activity
-      // (snapshot rows are authoritative for `hasActiveRun`).
+      // Derived from sessions.list: per-agent counts and run activity.
+      // Rows are authoritative for `hasActiveRun`; a row whose activity is
+      // unknown keeps its previous state rather than reading as idle.
       if (results.some(([field, value]) => field === "sessions" && value !== undefined)) {
         this.cache.sessionsByAgent = countSessionsByAgent(this.cache.sessions);
+        const wasRunning = new Set(this.cache.activeRunIds);
         this.cache.activeRunIds = this.cache.sessions
-          .filter((row) => isSessionRunning(row) === true)
+          .filter((row) => isSessionRunning(row) ?? wasRunning.has(row.key))
           .map((row) => row.key);
       }
 
