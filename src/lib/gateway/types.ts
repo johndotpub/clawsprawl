@@ -425,7 +425,7 @@ export interface GatewayClientOptions {
   minReconnectDelayMs?: number;
   /** Maximum reconnect delay in ms. Defaults to 30000. */
   maxReconnectDelayMs?: number;
-  /** Timeout for connection + handshake in ms. Defaults to 10000. */
+  /** Timeout for connection + handshake in ms. Defaults to 30000 (the gateway's own deadline). */
   connectTimeoutMs?: number;
   /** Timeout for RPC calls in ms. Defaults to 30000. */
   rpcTimeoutMs?: number;

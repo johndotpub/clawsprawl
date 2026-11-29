@@ -280,6 +280,9 @@ export function initGatewayDashboard(options: GatewayDashboardOptions = {}): voi
    * for good, so a CLOSED stream is reopened after a delay.
    */
   function connectSSE(name: string, url: string, listeners: Record<string, (event: MessageEvent) => void>): void {
+    // A fresh connect supersedes any pending reopen (it would close this stream).
+    clearTimeout(sseReopenTimers.get(name));
+    sseReopenTimers.delete(name);
     eventSources.get(name)?.close();
     const source = new EventSource(url);
     eventSources.set(name, source);
