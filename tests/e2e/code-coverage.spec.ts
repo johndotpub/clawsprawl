@@ -62,10 +62,35 @@ function usedBytes(entry: CoverageEntry): number {
 test('e2e code coverage for dashboard runtime is >= 80%', async ({ page }) => {
   await page.coverage.startJSCoverage({ resetOnNavigation: false });
 
+  // Serve a realistic public snapshot so the panel renderers actually run.
+  const now = Date.now();
+  await page.route('**/api/public/dashboard.json', (route) => route.fulfill({ json: {
+    connectionState: 'connected',
+    lastUpdatedAt: new Date(now).toISOString(),
+    lastSuccessfulSnapshotAt: new Date(now).toISOString(),
+    stale: false,
+    shutdown: null,
+    summary: {
+      status: 'degraded',
+      agents: [{ id: 'ceo', name: 'CEO', busy: true, lastActiveAt: now - 60_000, sessions: 2 }, { id: 'ops', busy: false, sessions: 0 }],
+      channels: [{ id: 'discord', label: 'Discord', up: true }, { id: 'email', label: 'Email', up: false }],
+      cron: { total: 3, healthy: 2, failing: 1, nextRunAt: now + 600_000 },
+      tokensDaily: [{ date: '2026-11-28', tokens: 1200 }, { date: '2026-11-29', tokens: 3400 }],
+      toolCount: 27,
+      skillCount: 72,
+    },
+  } }));
+
   await page.goto('/');
-  await page.locator('#private-preview summary').click();
-  await page.getByText('Preview private cards').click();
-  await page.getByText('Retry Connection').click();
+  await expect(page.locator('#kpi-agents')).toHaveText('2 agents · 1 busy');
+  // Exercise the interactive paths: theme switch and, where the page offers
+  // it, the operator login form's validation.
+  await page.locator('#cs-theme-select').selectOption('midnight');
+  const login = page.locator('details.operator-login > summary');
+  if (await login.count()) {
+    await login.click();
+    await page.locator('#private-view-form button[type="submit"]').click();
+  }
 
   const entries = await page.coverage.stopJSCoverage();
 
