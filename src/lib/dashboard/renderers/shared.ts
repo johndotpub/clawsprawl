@@ -145,7 +145,6 @@ const EVENT_BUCKET_TABLE: ReadonlyArray<readonly [RegExp, string]> = [
   [/^node\.presence\.activity$/, 'presence'],
   [/^shutdown$/, 'shutdown'],
   [/^gateway\.suspension$/, 'shutdown'],
-  [/^socket\.drain$/, 'shutdown'],
   [/^update\.available$/, 'update'],
   [/^payload\.large$/, 'payload'],
   // operator.read — config / catalog invalidations
@@ -165,6 +164,8 @@ const EVENT_BUCKET_TABLE: ReadonlyArray<readonly [RegExp, string]> = [
   [/^session\.approval$/, 'permission'],
   [/^session\.observer$/, 'session'],
   [/^sessions\.processes\.changed$/, 'session'],
+  // Session reset/replace/delete notice (not a gateway shutdown).
+  [/^socket\.drain$/, 'session'],
   [/^progressCard\.changed$/, 'session'],
   [/^board\./, 'session'],
   [/^agent$/, 'agent'],
