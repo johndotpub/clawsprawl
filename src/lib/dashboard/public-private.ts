@@ -32,9 +32,12 @@ function summarizePublicHealth(
     )?.[channel];
     const record =
       typeof raw === "object" && raw ? (raw as Record<string, unknown>) : {};
+    // Keep the gateway's nested `probe` shape: extractChannelHealth reads
+    // `probe.ok`, so a flattened `probeOk` rendered every channel as failing.
+    const probe = typeof record.probe === "object" && record.probe ? (record.probe as Record<string, unknown>) : null;
     return {
       running: record.running === true,
-      probeOk: record.probeOk === true,
+      ...(probe ? { probe: { ok: probe.ok === true } } : {}),
     };
   });
 
@@ -49,7 +52,7 @@ function summarizePublicHealth(
     channels: Object.fromEntries(
       channelKeys.map((channel, index) => [
         channel,
-        channelSummary[index] ?? { running: false, probeOk: false },
+        channelSummary[index] ?? { running: false },
       ]),
     ),
     ...(typeof snapshot.health.heartbeatSeconds === "number"
