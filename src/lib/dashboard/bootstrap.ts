@@ -663,6 +663,12 @@ export function initGatewayDashboard(
    * content-type response (e.g. a proxy 502 during an SSR restart) closes it
    * for good. Reopen after a delay so live updates survive server restarts.
    */
+  /** A fresh connect supersedes any pending reopen (it would close the new stream). */
+  function cancelReopen(name: string): void {
+    clearTimeout(sseReopenTimers.get(name));
+    sseReopenTimers.delete(name);
+  }
+
   function reopenWhenClosed(source: EventSource, reopen: () => void, name: string): void {
     source.onerror = () => {
       if (source.readyState !== EventSource.CLOSED) return;
@@ -679,6 +685,7 @@ export function initGatewayDashboard(
   }
 
   function connectPublicSSE(): void {
+    cancelReopen("public");
     if (publicEventSource) publicEventSource.close();
     publicEventSource = new EventSource(publicEventsApiUrl);
     publicEventSource.addEventListener("snapshot-updated", () => {
@@ -689,6 +696,7 @@ export function initGatewayDashboard(
 
   function connectPrivateSSE(): void {
     if (!privateViewEnabled) return;
+    cancelReopen("private");
     if (privateEventSource) privateEventSource.close();
 
     privateEventSource = new EventSource(privateEventsApiUrl);
