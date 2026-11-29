@@ -8,7 +8,7 @@ This project uses Semantic Versioning (`MAJOR.MINOR.PATCH`).
 - `MINOR`: new backward-compatible features or phase milestones.
 - `PATCH`: backward-compatible fixes, docs fixes, or security fixes.
 
-**While on `0.x`** (SemVer §4: the public API is not yet stable), the rules shift down one place: a breaking change bumps `MINOR` and is called out under a **Breaking** heading with upgrade notes in `CHANGELOG.md`; everything else bumps `PATCH`. `1.0.0` is the point where the rules above apply as written.
+**While on `0.x`** (SemVer §4: the public API is not yet stable), a breaking change bumps `MINOR` instead of `MAJOR` and must be called out under a **Breaking** heading with upgrade notes in `CHANGELOG.md`. Features still bump `MINOR` and fixes `PATCH`. From `1.0.0` the rules above apply as written.
 
 ## Public Baseline
 
