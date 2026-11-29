@@ -43,7 +43,7 @@ test('public view renders the fleet summary and no private panels', async ({ pag
   await page.route('**/api/public/dashboard.json', (route) => route.fulfill({ json: publicSnapshot }));
   await page.goto('/');
 
-  await expect(page.locator('#fleet-status')).toHaveText('degraded');
+  await expect(page.locator('#fleet-status')).toContainText('degraded');
   await expect(page.locator('#kpi-agents')).toHaveText('2 agents · 1 busy');
   await expect(page.locator('#kpi-channels')).toHaveText('1/2 channels up');
   await expect(page.locator('#kpi-cron')).toHaveText('2/3 jobs healthy');

@@ -30,7 +30,7 @@ const theme = resolveTheme(import.meta.env.PUBLIC_CLAWSPRAWL_THEME);
     </div>
 
     <dl class="kpi-strip" aria-label="Fleet summary">
-      <div><dt class="sr-only">Status</dt><dd><span id="fleet-status" class="status-badge status-muted">unknown</span></dd></div>
+      <div><dt class="sr-only">Status</dt><dd id="fleet-status"><span class="status-badge status-muted"><span aria-hidden="true">○</span>unknown</span></dd></div>
       <div><dt class="sr-only">Agents</dt><dd id="kpi-agents">-</dd></div>
       <div><dt class="sr-only">Channels</dt><dd id="kpi-channels">-</dd></div>
       <div><dt class="sr-only">Schedules</dt><dd id="kpi-cron">-</dd></div>
@@ -41,7 +41,7 @@ const theme = resolveTheme(import.meta.env.PUBLIC_CLAWSPRAWL_THEME);
       <ThemeSwitcher themes={listThemes()} activeId={theme.id} />
       {
         insecureModeEnabled ? (
-          <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: operator view is unauthenticated">insecure mode</span>
+          <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: operator view is unauthenticated"><span aria-hidden="true">▲</span>insecure mode</span>
         ) : privateViewEnabled ? (
           <button id="private-view-lock" class="terminal-button" type="button">Lock</button>
         ) : privateConfigured ? (

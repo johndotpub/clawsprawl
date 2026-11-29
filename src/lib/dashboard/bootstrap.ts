@@ -34,7 +34,7 @@ import {
   renderUsagePanel,
   summarizeKpis,
 } from "./renderers/fleet";
-import { EVENT_BUCKETS, formatAge } from "./renderers/shared";
+import { EVENT_BUCKETS, badge, formatAge } from "./renderers/shared";
 import { DashboardStore } from "./store";
 import type { DashboardSnapshotPayload, DashboardState } from "./store";
 
@@ -154,10 +154,8 @@ export function initGatewayDashboard(options: GatewayDashboardOptions = {}): voi
 
   const renderHeader = (state: DashboardState): void => {
     const kpis = summarizeKpis(state);
-    if (el.fleetStatus) {
-      el.fleetStatus.className = `status-badge status-${kpis.status[0]}`;
-      el.fleetStatus.textContent = kpis.status[1];
-    }
+    // Same glyph + word pill as every panel badge (status is never color-only).
+    if (el.fleetStatus) setHtml(el.fleetStatus, badge(kpis.status[0], kpis.status[1]), "fleetStatus");
     setText(el.kpiAgents, kpis.agents);
     setText(el.kpiChannels, kpis.channels);
     setText(el.kpiCron, kpis.cron);
