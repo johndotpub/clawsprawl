@@ -396,21 +396,19 @@ export class GatewayServerService {
       });
     }
 
-    if (helloOk.snapshot?.presence) {
-      this.cache.presence = normalizePresence(helloOk.snapshot.presence);
-    }
-
-    if (helloOk.snapshot?.health) {
-      this.cache.health = normalizeHealth(helloOk.snapshot.health);
+    // The handshake snapshot describes the gateway we are connected to NOW:
+    // absent values clear the cache, so a reconnect to a different or
+    // upgraded gateway never keeps the previous one's health or update banner.
+    const snapshot = helloOk.snapshot;
+    if (snapshot) {
+      this.cache.presence = snapshot.presence ? normalizePresence(snapshot.presence) : [];
+      this.cache.health = snapshot.health ? normalizeHealth(snapshot.health) : null;
+      this.cache.updateAvailable = snapshot.updateAvailable ?? null;
     }
 
     this.cache.availableMethods = helloOk.features?.methods ?? [];
     this.cache.availableEvents = helloOk.features?.events ?? [];
     this.cache.gatewayCapabilities = helloOk.features?.capabilities ?? [];
-
-    if (helloOk.snapshot?.updateAvailable) {
-      this.cache.updateAvailable = helloOk.snapshot.updateAvailable;
-    }
   }
 
   /**
