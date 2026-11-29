@@ -238,9 +238,12 @@ describe("gateway server service initialization lifecycle", () => {
     );
     service.client = { connectionState: "connected", availableMethods: ["sessions.list"], call };
 
+    // pfy was running before; its refreshed row has no activity fields, so its
+    // state is unknown and must be kept, not reset to idle.
+    (service as unknown as { cache: { activeRunIds: string[] } }).cache.activeRunIds = ["agent:pfy:main", "agent:gone:main"];
     await service.refreshData();
     expect(call.mock.calls.map(([method]) => method)).toContain("sessions.usage.timeseries");
-    expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main"]);
+    expect(service.getSnapshot().activeRunIds).toEqual(["agent:ceo:main", "agent:pfy:main"]);
   });
 
   it("a reconnect clears the previous gateway's health and update banner", () => {
