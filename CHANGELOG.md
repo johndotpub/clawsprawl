@@ -23,6 +23,34 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 
 - **e2e under AI-agent shells.** From astro 7.4 on, `astro dev` detects agent environments and detaches into the background, so Playwright's `webServer` saw its child exit and aborted ("Process from config.webServer exited early"). The Playwright command now passes `--ignore-lock`, which keeps the server in the foreground and skips the dev lock file. GitHub Actions was never affected; agent-driven runs (the Standard Development Loop in `AGENTS.md`) were.
 
+#### Bug sweep (three parallel audits: gateway, dashboard, API/auth/ops)
+
+**Security**
+
+- **XSS in `badge()`.** Unlike every other chip helper, it interpolated raw text; gateway-supplied task, session and audit statuses reached `innerHTML` in the private view.
+- **Auth rate limit bypass and global lockout.** It was keyed on a client-supplied `X-Real-IP` header, which an attacker could rotate to brute-force without limit; with no header, every client shared one `unknown` bucket, so ten bad tries locked everyone out. It is now keyed on the socket address, and behind `CLAWSPRAWL_TRUST_PROXY` on the rightmost (proxy-appended) `X-Forwarded-For` hop.
+- **Loopback guard ran too late and on the wrong URL.** The guard now runs before dialing and checks the URL actually being dialed, so the gateway token can no longer be sent to a non-loopback fallback.
+- **A test file shipped as a public route** (`/api/routes.test`, which imported vitest into the prod bundle). Renamed with Astro's `_` prefix.
+
+**Broken features**
+
+- **Token-mode login could never succeed.** The middleware 401'd `POST /api/private/session`, the very endpoint that creates the session.
+- **Theme switcher and bundled fonts were dead in production.** The strict CSP blocked Astro's inlined script and Vite's `data:` fonts, while dev hid it. Assets are no longer inlined (`assetsInlineLimit: 0`). Verified in a prod server with zero CSP violations.
+- **The gateway connection never recovered after one failed reconnect.** It now keeps backing off, up to the attempt limit.
+- **Fallback socket hijack.** A late close from a timed-out primary nulled the live fallback, and primary-retry leaked a second socket that duplicated every event. A socket now becomes live only once its handshake succeeds; `disconnect()` also cancels in-flight connects.
+- **Public Cron Health always showed "Panel render error".** `null` snapshot arrays now clear to `[]` instead of crashing renderers.
+- **Every `cs-ops.sh theme` subcommand failed**, `.env` values containing `#` or quotes were mangled, and `tmux-up --token` never reached the dev pane.
+
+**Wrong data**
+
+- The stale badge read "fresh" while the gateway was down: the client overwrote the server's stale flag after every fetch, including failed ones.
+- Private panels flashed empty on every refresh, and stayed empty if the private fetch failed. Only the private superset is applied now.
+- After a gateway upgrade, reconnects kept the old version and capabilities. hello-ok is now re-read and data refreshed immediately.
+- Refreshes requested mid-fetch were dropped on both server and client; they are now coalesced.
+- Scope hints from admin RPCs appeared one cycle late.
+- Closed SSE streams were never reopened. Event times without `payload.ts` rendered as 1970. Future times read "just now" (`next: just now`); they now read `in 32m`.
+- Smaller fixes: the panel count double-counted the activity feed; the latest cron run assumed newest-first input; node CPU count always read `n/a`; the insecure-mode warning logged on every request.
+
 ## [0.67.0 «The Unfreeze»] - 2026-10-28
 
 _First properly tagged release since 0.42.69. Two things were true at once: the OpenClaw 2026.9 migration was finished and passing, but `main` had been unable to run CI since 2026-09-14. This release breaks that deadlock, retires the entire Dependabot backlog in a single merge, and restores the production audit gate to zero._
