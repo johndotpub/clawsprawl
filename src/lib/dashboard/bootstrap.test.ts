@@ -68,7 +68,8 @@ function makeSnapshot(connectionState: string) {
 
 describe('initGatewayDashboard', () => {
   let elements = new Map<string, MockElement>();
-  let eventSources: Array<{ emit: (type: string, data?: unknown) => void }> = [];
+  type MockSource = { emit: (type: string, data?: unknown) => void; readyState: number; onerror?: (() => void) | null };
+  let eventSources: MockSource[] = [];
 
   async function flushAsyncWork(cycles = 12): Promise<void> {
     for (let i = 0; i < cycles; i += 1) {
@@ -311,7 +312,7 @@ describe('initGatewayDashboard', () => {
     await flushAsyncWork();
 
     expect((window.location.reload as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
-    for (const source of eventSources.slice(0, 2) as Array<{ readyState: number; onerror?: () => void }>) {
+    for (const source of eventSources.slice(0, 2)) {
       source.readyState = 2;
       source.onerror?.();
     }
@@ -380,7 +381,7 @@ describe('initGatewayDashboard', () => {
     await flushAsyncWork();
     expect(eventSources).toHaveLength(1);
 
-    const first = eventSources[0] as { readyState: number; onerror?: () => void };
+    const first = eventSources[0]!;
     first.onerror?.();
     expect(eventSources).toHaveLength(1);
 
