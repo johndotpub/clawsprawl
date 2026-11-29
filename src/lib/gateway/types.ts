@@ -123,6 +123,9 @@ export interface ConnectParams {
 export interface HelloOkServer {
   version: string;
   connId: string;
+  /** Build provenance (OpenClaw >= 2026.11.10). */
+  commit?: string;
+  builtAt?: string;
 }
 
 /** Advertised methods and events in the HelloOk handshake response. */
@@ -166,6 +169,9 @@ export interface PresenceEntry {
   roles?: string[];
   scopes?: string[];
   instanceId?: string;
+  /** Per-connection row identity (OpenClaw >= 2026.11.5). */
+  connectionId?: string;
+  clientId?: string;
 }
 
 /** Initial state snapshot included in the HelloOk handshake response. */
@@ -209,7 +215,8 @@ export interface HelloOk {
   snapshot: Snapshot;
   policy: HelloOkPolicy;
   auth?: HelloOkAuth;
-  canvasHostUrl?: string;
+  /** Replaces the retired `canvasHostUrl` (OpenClaw >= 2026.9.7). */
+  pluginSurfaceUrls?: Record<string, string>;
 }
 
 // --- Data summaries (normalized from gateway responses) ---
@@ -691,21 +698,6 @@ export interface SessionDetailEntry {
 // field the panel renderer cannot function without is guaranteed; everything
 // else is optional so gateway-variant payloads still normalize.
 
-/** Task ledger entry from `tasks.list` RPC. */
-export interface TaskLedgerEntry {
-  /** Task id — falls back to `name`/`title`/index-derived when absent. */
-  id: string;
-  /** Human-readable task name. */
-  name?: string;
-  /** Human-readable task title (alternate to `name`). */
-  title?: string;
-  /** Enum-ish lifecycle status; unrecognized values default to `unknown`. */
-  status: string;
-  /** Task priority when the gateway sends a string. */
-  priority?: string;
-  /** Extra fields from gateway. */
-  [key: string]: unknown;
-}
 
 /** One usage/cost timeseries bucket from `sessions.usage.timeseries` RPC. */
 export interface UsageTimeseriesEntry {

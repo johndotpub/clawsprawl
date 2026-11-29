@@ -274,6 +274,29 @@ Tier 4: ongoing watch + weekly live-e2e CI job
 - `npm run audit:prod` clean (enforced by CI)
 - Docs coverage gate ≥98% maintained
 
+## 6a. 2026.9.5 → 2026.11.12 catch-up (2026-11-29)
+
+Source: `docs/research/oc-releases-since-2026.9.4.md` (26 releases, sourced from the upstream
+repo's `docs/` at tags v2026.9.4 and v2026.11.12). Wire protocol is still v4; every hello-ok change
+is additive, so nothing broke the connection. Adopted:
+
+| Item | Since | Change |
+|---|---|---|
+| Tasks/TaskFlow removed (`tasks.*`, `task` event) | 2026.9.7 | Task Ledger panel retired |
+| `sessions.changed` nested `session` rows; `activeRunIds` per row, `null` = unknown | 2026.9.5 / 11.5 | Run activity from `hasActiveRun` / exact run-ID set; seeded from `sessions.list` rows |
+| `sessions.usage.timeseries` never advertised | pre-existing | Unadvertised-read allowlist |
+| Gateway connect deadline 30 s | 2026.10.10 | Client `connectTimeoutMs` 10 s → 30 s |
+| Operator clients must send `minProtocol: 4` | docs | `MIN_PROTOCOL_VERSION` 3 → 4 |
+| `system-presence` one row per connection | 2026.11.5 | Rows collapsed per `deviceId` / `instanceId` |
+| `retryAfterMs` on retryable `UNAVAILABLE` | 2026.10.5 | Reconnect backoff floor |
+| `OPERATOR_ACCESS_DENIED` | 2026.9.7 | Actionable "grant an operator role" hint |
+| New events (`cron.inventory.changed`, `models.snapshot`, `plugins.changed`, `agent.identity.changed`, `gateway.suspension`, `socket.drain`, `sessions.processes.changed`, `progressCard.changed`, `board.*`) | 9.5 – 11.10 | Activity-feed buckets |
+| `canvasHostUrl` retired; `server.commit` / `builtAt` added | 9.7 / 11.10 | Types |
+
+Deliberately **not** adopted: `presence-deltas` / `session-row-deltas` (need patch reconciliation,
+no win on loopback) and `health-summary` / `hello-health-on-demand` (would strip the health agents
+and sessions the dashboard renders). `operator.cron` needs no change: cron reads stay `operator.read`.
+
 ## 7. Appendix: source reports
 
 - [`research/oc-changelog-60d.md`](research/oc-changelog-60d.md) — releases, 35 breaking changes (B1–B35), protocol changes (P1–P20), deprecations with deadlines

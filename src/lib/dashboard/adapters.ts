@@ -18,7 +18,6 @@ import type {
   SessionDetailEntry,
   SkillProposalEntry,
   StabilityEntry,
-  TaskLedgerEntry,
   UsageTimeseriesEntry,
   SessionSummary,
   SkillsStatusResponse,
@@ -471,7 +470,7 @@ function normalizeStatusSessions(payload: unknown): GatewayStatus["sessions"] {
  * @returns Normalized array of presence entries.
  */
 export function normalizePresence(payload: unknown): PresenceEntry[] {
-  return asArray(payload).map((entry) => {
+  const rows = asArray(payload).map((entry): PresenceEntry => {
     const rec = asRecord(entry);
     return {
       ts: asNumber(rec.ts, 0),
@@ -485,9 +484,29 @@ export function normalizePresence(payload: unknown): PresenceEntry[] {
       ...optionalString("text", rec.text),
       ...(Array.isArray(rec.roles) ? { roles: rec.roles as string[] } : {}),
       ...(Array.isArray(rec.scopes) ? { scopes: rec.scopes as string[] } : {}),
+      ...optionalString("deviceId", rec.deviceId),
       ...optionalString("instanceId", rec.instanceId),
+      ...optionalString("connectionId", rec.connectionId),
+      ...optionalString("clientId", rec.clientId),
     };
   });
+
+  // OpenClaw >= 2026.11.5 returns one row per live CONNECTION (each tab or
+  // reconnect), which inflated client counts. Collapse to one row per device
+  // (deviceId, then instanceId), keeping the most recent. Rows without either
+  // stay distinct.
+  const byDevice = new Map<string, PresenceEntry>();
+  const unkeyed: PresenceEntry[] = [];
+  for (const row of rows) {
+    const key = row.deviceId ?? row.instanceId;
+    if (!key) {
+      unkeyed.push(row);
+      continue;
+    }
+    const current = byDevice.get(key);
+    if (!current || row.ts > current.ts) byDevice.set(key, row);
+  }
+  return [...byDevice.values(), ...unkeyed];
 }
 
 /**
@@ -952,38 +971,6 @@ function tolerantList(payload: unknown, keys: string[]): unknown[] | null {
   return null;
 }
 
-/**
- * Normalize a `tasks.list` RPC response into {@link TaskLedgerEntry} rows.
- *
- * Tolerant by design — accepts a bare array or an object wrapping one under
- * `tasks`/`items`/`entries`. Per task: `name` falls back to `title` then `id`;
- * unrecognized `status` strings default to `unknown`; `priority` is kept only
- * when a string. Malformed entries are skipped.
- */
-export function normalizeTaskLedger(payload: unknown): TaskLedgerEntry[] {
-  const raw = tolerantList(payload, ["tasks", "items", "entries"]) ?? [];
-  return raw.flatMap((entry, index) => {
-    if (typeof entry !== "object" || entry === null) return []; // skip malformed
-    const rec = entry as Record<string, unknown>;
-    const id = asString(
-      rec.id,
-      asString(rec.name, asString(rec.title, `task-${index}`)),
-    );
-    const name = asString(rec.name, asString(rec.title, "")) || undefined;
-    const title = asString(rec.title, "") || undefined;
-    const status = asString(rec.status, "unknown");
-    const priority = asString(rec.priority, "") || undefined;
-    return [
-      {
-        id,
-        ...(name ? { name } : {}),
-        ...(title ? { title } : {}),
-        status,
-        ...(priority ? { priority } : {}),
-      },
-    ];
-  });
-}
 
 /**
  * Normalize a `sessions.usage.timeseries` RPC response into

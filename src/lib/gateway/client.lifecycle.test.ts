@@ -52,6 +52,14 @@ class MockWS {
     const req = this.sent.map((s) => JSON.parse(s)).find((r) => r.method === "connect");
     this.msg({ type: "res", id: req.id, ok: true, payload: HELLO });
   }
+  /** Answer the connect request with a gateway error (e.g. UNAVAILABLE). */
+  rejectHandshake(error: Record<string, unknown>): void {
+    this.readyState = 1;
+    this.onopen?.();
+    this.msg({ type: "event", event: "connect.challenge", payload: { nonce: "n", ts: 1 } });
+    const req = this.sent.map((s) => JSON.parse(s)).find((r) => r.method === "connect");
+    this.msg({ type: "res", id: req.id, ok: false, error });
+  }
   sentMethods(): string[] {
     return this.sent.map((s) => JSON.parse(s).method);
   }
@@ -170,4 +178,20 @@ describe("GatewayClient socket lifecycle", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(sockets()).toHaveLength(1);
   });
+
+  it("honors retryAfterMs from a retryable UNAVAILABLE as the backoff floor", async () => {
+    const client = new GatewayClient({ url: PRIMARY, reconnect: true, connectTimeoutMs: 5_000, minReconnectDelayMs: 100, maxReconnectDelayMs: 30_000 });
+    const connected = client.connect();
+    sockets()[0]!.handshake();
+    await connected;
+
+    sockets()[0]!.fireClose();
+    await vi.advanceTimersByTimeAsync(110);
+    sockets()[1]!.rejectHandshake({ code: "UNAVAILABLE", message: "startup-sidecars", retryable: true, retryAfterMs: 5_000 });
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(sockets()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(sockets()).toHaveLength(3);
+  });
 });
+
