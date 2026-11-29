@@ -12,6 +12,8 @@ import {
   PRIVATE_SESSION_COOKIE,
   readBearerToken,
   recordAuthFailure,
+  requiresPrivateSession,
+  resolveClientIp,
   setPrivateViewSession,
 } from './access';
 
@@ -133,5 +135,52 @@ describe('access helpers', () => {
     const overflowCookies = createCookies();
     expect(() => setPrivateViewSession(overflowCookies as unknown as AstroCookies)).toThrow('Session store full');
     clearPrivateSessionsForTest();
+  });
+});
+
+describe('requiresPrivateSession', () => {
+  it('gates private API paths', () => {
+    expect(requiresPrivateSession('/api/private/dashboard.json')).toBe(true);
+    expect(requiresPrivateSession('/api/private/events')).toBe(true);
+  });
+
+  it('exempts the session endpoint so a token login can reach its handler', () => {
+    expect(requiresPrivateSession('/api/private/session')).toBe(false);
+    expect(requiresPrivateSession('/api/private/session/')).toBe(false);
+  });
+
+  it('ignores non-private paths', () => {
+    expect(requiresPrivateSession('/')).toBe(false);
+    expect(requiresPrivateSession('/api/public/dashboard.json')).toBe(false);
+  });
+});
+
+describe('resolveClientIp', () => {
+  const spoofed = () => new Request('http://localhost/api/private/session', {
+    headers: { 'x-forwarded-for': '6.6.6.6, 10.0.0.2', 'x-real-ip': '7.7.7.7' },
+  });
+
+  afterEach(() => {
+    delete process.env.CLAWSPRAWL_TRUST_PROXY;
+  });
+
+  it('uses the socket address and ignores spoofable headers without a trusted proxy', () => {
+    expect(resolveClientIp(spoofed(), '192.0.2.10')).toBe('192.0.2.10');
+  });
+
+  it('falls back to unknown when no socket address is available', () => {
+    expect(resolveClientIp(spoofed())).toBe('unknown');
+  });
+
+  it('takes the rightmost X-Forwarded-For hop behind a trusted proxy', () => {
+    process.env.CLAWSPRAWL_TRUST_PROXY = 'true';
+    expect(resolveClientIp(spoofed(), '10.0.0.1')).toBe('10.0.0.2');
+  });
+
+  it('falls back to X-Real-IP, then the socket, behind a trusted proxy', () => {
+    process.env.CLAWSPRAWL_TRUST_PROXY = '1';
+    const realIpOnly = new Request('http://localhost/', { headers: { 'x-real-ip': '198.51.100.4' } });
+    expect(resolveClientIp(realIpOnly, '10.0.0.1')).toBe('198.51.100.4');
+    expect(resolveClientIp(new Request('http://localhost/'), '10.0.0.1')).toBe('10.0.0.1');
   });
 });
