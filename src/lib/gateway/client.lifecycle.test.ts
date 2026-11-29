@@ -170,4 +170,26 @@ describe("GatewayClient socket lifecycle", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(sockets()).toHaveLength(1);
   });
+
+  it("ignores a late hello-ok from a primary attempt that already failed", async () => {
+    const client = new GatewayClient({ url: PRIMARY, fallbackUrl: FALLBACK, reconnect: false, connectTimeoutMs: 5_000 });
+    const connected = client.connect();
+    const primary = sockets()[0]!;
+    primary.readyState = 1;
+    primary.onopen?.();
+    primary.msg({ type: "event", event: "connect.challenge", payload: { nonce: "n", ts: 1 } });
+    primary.onerror?.(); // attempt fails while its connect request is still pending
+    await vi.advanceTimersByTimeAsync(0);
+    const fallback = sockets()[1]!;
+    fallback.handshake();
+    await connected;
+
+    // The failed primary's connect response arrives late.
+    const req = primary.sent.map((s) => JSON.parse(s)).find((r) => r.method === "connect");
+    primary.msg({ type: "res", id: req.id, ok: true, payload: HELLO });
+
+    expect(fallback.readyState).not.toBe(MockWS.CLOSED);
+    void client.call("status").catch(() => undefined);
+    expect(fallback.sentMethods()).toContain("status");
+  });
 });

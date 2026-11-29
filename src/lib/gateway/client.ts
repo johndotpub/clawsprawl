@@ -419,12 +419,19 @@ export class GatewayClient {
     return new Promise<HelloOk>((resolve, reject) => {
       let handshakeComplete = false;
 
-      const timeout = setTimeout(() => {
-        if (!handshakeComplete) {
-          ws.close();
-          reject(new Error("Connection timed out"));
-        }
-      }, this.options.connectTimeoutMs);
+      // Every pre-handshake failure settles the attempt the same way. Handlers
+      // are detached before closing, so a late frame from this dead attempt
+      // (e.g. a hello-ok arriving after the timeout, while the fallback is
+      // already live) can never be processed or replace the live socket.
+      const fail = (err: Error): void => {
+        if (handshakeComplete) return;
+        handshakeComplete = true;
+        clearTimeout(timeout);
+        closeDetached(ws);
+        reject(err);
+      };
+
+      const timeout = setTimeout(() => fail(new Error("Connection timed out")), this.options.connectTimeoutMs);
 
       // The `ws` package (Node) emits 'unexpected-response' with the HTTP
       // response when the upgrade fails (e.g. 503 Service Unavailable). The
@@ -441,19 +448,16 @@ export class GatewayClient {
             | { statusCode?: number; statusMessage?: string }
             | undefined;
           const status = res?.statusCode ?? 0;
-          clearTimeout(timeout);
           // 5xx upgrade failures are transient (gateway starting/restarting).
           // Other statuses are auth/misconfig failures — keep them non-retryable
           // and report the generic socket error (as the absent-listener path did).
-          if (status >= 500) {
-            reject(
-              gatewayUnavailableError(
-                `Gateway unavailable during handshake (HTTP ${status}${res?.statusMessage ? ` ${res.statusMessage}` : ""})`,
-              ),
-            );
-          } else {
-            reject(new Error("Socket error"));
-          }
+          fail(
+            status >= 500
+              ? gatewayUnavailableError(
+                  `Gateway unavailable during handshake (HTTP ${status}${res?.statusMessage ? ` ${res.statusMessage}` : ""})`,
+                )
+              : new Error("Socket error"),
+          );
         });
       }
 
@@ -464,25 +468,21 @@ export class GatewayClient {
       };
 
       ws.onerror = (event?: unknown) => {
-        if (!handshakeComplete) {
-          clearTimeout(timeout);
-          const cause = (event as { error?: unknown })?.error ?? event;
-          // Without an HTTP response (runtimes with no 'unexpected-response'
-          // support) a pre-handshake error is treated as potentially transient:
-          // connection-refused and DNS failures are indistinguishable here.
-          reject(
-            isRetryableSocketError(cause) || typeof emitter.on !== "function"
-              ? gatewayUnavailableError("Socket error")
-              : new Error("Socket error"),
-          );
-        }
+        const cause = (event as { error?: unknown })?.error ?? event;
+        // Without an HTTP response (runtimes with no 'unexpected-response'
+        // support) a pre-handshake error is treated as potentially transient:
+        // connection-refused and DNS failures are indistinguishable here.
+        fail(
+          isRetryableSocketError(cause) || typeof emitter.on !== "function"
+            ? gatewayUnavailableError("Socket error")
+            : new Error("Socket error"),
+        );
       };
 
       ws.onclose = () => {
         if (!handshakeComplete) {
-          clearTimeout(timeout);
           // A dropped upgrade is retryable when the caller opted into reconnect.
-          reject(
+          fail(
             this.options.reconnect
               ? gatewayUnavailableError("Socket closed during handshake")
               : new Error("Socket closed during handshake"),
@@ -552,12 +552,7 @@ export class GatewayClient {
               this.schedulePrimaryRetry();
               resolve(helloOk);
             },
-            (err) => {
-              handshakeComplete = true;
-              clearTimeout(timeout);
-              ws.close();
-              reject(err);
-            },
+            fail,
           );
         } else {
           // Steady state
