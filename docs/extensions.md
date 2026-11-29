@@ -21,9 +21,11 @@ Use this path when introducing a new gateway method/event:
 
 ### 2) New dashboard panel extension
 
-Add a panel section in `src/components/dashboard/GatewayBootstrap.astro`, then implement renderer helpers instead of embedding long in-template logic.
+Add one entry to `DASHBOARD_PANEL_DEFINITIONS` (`src/lib/dashboard/panel-config.ts`) with its section, size and visibility, one renderer in `PANEL_RENDERERS` (`src/lib/dashboard/bootstrap.ts`), and, if it needs new data, one row in `READ_RPCS` (`src/lib/gateway/server-service.ts`). `GatewayBootstrap.astro` renders it automatically.
 
 Guideline:
+- Public panels render from `FleetSummary` (`src/lib/dashboard/summary.ts`); extend the summary rather than exposing raw data
+- Set `requiresMethod` for surfaces some gateways do not advertise
 - Keep Astro component focused on structure/IDs
 - Keep business logic in `src/lib/dashboard/*`
 - Keep panel visibility in `src/lib/dashboard/panel-config.ts`

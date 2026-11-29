@@ -26,6 +26,8 @@ vi.mock('../../lib/gateway/server-service', () => {
     errorCount: 0,
     agents: [{ id: 'ceo', workspace: '/srv/openclaw/workspaces/ceo' }],
     sessions: [{ key: 'agent:ceo:main' }],
+    activeRunIds: [],
+    shutdown: null,
     cronJobs: [],
     cronRuns: [],
     models: [],
@@ -167,31 +169,19 @@ describe('api routes', () => {
     expect(response.status).toBe(200);
 
     const json = await response.json();
+    // Route serializes exactly the status-page allowlist (see public-private.ts).
+    expect(Object.keys(json).sort()).toEqual(['connectionState', 'lastSuccessfulSnapshotAt', 'lastUpdatedAt', 'shutdown', 'stale', 'summary']);
     expect(json.connectionState).toBe('connected');
-    expect(json.sessions).toEqual([]);
-    expect(json.presence).toEqual([]);
-    expect(json.configData).toBeNull();
-    expect(json.fileStatus).toBeNull();
-    expect(json.sessionDetails).toBeNull();
-    expect(json.usageStatus).toBeNull();
-    expect(json.agents).toEqual([{ id: 'ceo' }]);
-    expect(json.skillsStatus.workspaceDir).toBe('');
-    expect(json.skillsStatus.managedSkillsDir).toBe('');
-    expect(json.skillsStatus.skills[0].missing).toBeUndefined();
-    expect(json.cronScheduler.storePath).toBeUndefined();
-    expect(json.serverVersion).toBeNull();
-    expect(json.availableMethods).toEqual([]);
-    expect(json.health.channels.slack.botUsername).toBeUndefined();
-    expect(json.health.channels.slack.lastError).toBeUndefined();
-    expect(json.channelsStatus.channelAccounts.slack[0].bot).toBeUndefined();
-    expect(json.channelsStatus.channelAccounts.slack[0].lastError).toBeNull();
-    expect(json.channelsStatus.channelAccounts.slack[0].lastInboundAt).toBeNull();
+    expect(json.summary.agents).toEqual([{ id: 'ceo', busy: false, sessions: 1 }]);
+    expect(json.summary.skillCount).toBe(1);
     expect(JSON.stringify(json)).not.toContain('secret-bot');
     expect(JSON.stringify(json)).not.toContain('private failure');
     expect(JSON.stringify(json)).not.toContain('src/index.ts');
     expect(JSON.stringify(json)).not.toContain('ws-1');
     expect(JSON.stringify(json)).not.toContain('/srv/openclaw');
     expect(JSON.stringify(json)).not.toContain('OPENAI_API_KEY');
+    expect(JSON.stringify(json)).not.toContain('taskflow');
+    expect(JSON.stringify(json)).not.toContain('openai');
   });
 
   it('requires private auth for private snapshot and health', async () => {

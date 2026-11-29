@@ -42,7 +42,8 @@ describe("gateway server service initialization lifecycle", () => {
 
     service.client = {
       connect,
-      call: vi.fn().mockResolvedValue(null),
+      // Gateway answers with (empty) data: a real successful refresh.
+      call: vi.fn().mockResolvedValue({}),
       connectionState: "connected",
     };
 
@@ -297,6 +298,23 @@ describe("gateway server service initialization lifecycle", () => {
     expect(service.getSnapshot().health).toBeNull();
   });
 
+  it("refreshData does not mark a snapshot fresh when every read failed", async () => {
+    const service = new GatewayServerService() as unknown as {
+      refreshData: () => Promise<void>;
+      cache: { stale: boolean; lastSuccessfulSnapshotAt: string | null };
+      getSnapshot: () => { stale: boolean; lastSuccessfulSnapshotAt: string | null };
+      client: { connectionState: string; availableMethods: string[]; call: ReturnType<typeof vi.fn> };
+    };
+    service.cache.lastSuccessfulSnapshotAt = "2026-11-29T00:00:00.000Z";
+    service.cache.stale = false;
+    // Connected, but every RPC rejects (unresponsive gateway).
+    service.client = { connectionState: "connected", availableMethods: ["status", "agents.list"], call: vi.fn().mockRejectedValue(new Error("timeout")) };
+
+    await service.refreshData();
+    expect(service.getSnapshot().stale).toBe(true);
+    expect(service.getSnapshot().lastSuccessfulSnapshotAt).toBe("2026-11-29T00:00:00.000Z");
+  });
+
   it("refreshData publishes scope hints from phase-3 RPCs in the same cycle", async () => {
     const service = new GatewayServerService() as unknown as {
       refreshData: () => Promise<void>;
@@ -308,13 +326,13 @@ describe("gateway server service initialization lifecycle", () => {
       missingScopes: ["operator.admin"],
     });
     const call = vi.fn<(method: string) => Promise<unknown>>((method: string) =>
-      method === "config.schema" ? Promise.reject(missingScopeError) : Promise.resolve({}),
+      method === "audit.activity.list" ? Promise.reject(missingScopeError) : Promise.resolve({}),
     );
-    service.client = { connectionState: "connected", availableMethods: ["status", "config.schema"], call };
+    service.client = { connectionState: "connected", availableMethods: ["status", "audit.activity.list"], call };
 
     await service.refreshData();
     expect(service.getSnapshot().scopeHints).toEqual([
-      { method: "config.schema", missingScopes: ["operator.admin"] },
+      { method: "audit.activity.list", missingScopes: ["operator.admin"] },
     ]);
   });
 
@@ -370,8 +388,6 @@ describe("gateway server service initialization lifecycle", () => {
       "channels.status",
       "cron.status",
       "doctor.memory.status",
-      "config.get",
-      "agents.files.list",
     ];
 
     const missingScopeError = Object.assign(new Error("missing scope"), {
@@ -385,7 +401,7 @@ describe("gateway server service initialization lifecycle", () => {
 
     const call = vi.fn<(method: string) => Promise<unknown>>();
     call.mockImplementation((method: string) => {
-      if (method === "config.get") return Promise.reject(missingScopeError);
+      if (method === "doctor.memory.status") return Promise.reject(missingScopeError);
       if (method === "status") return Promise.reject(plainForbiddenError);
       return Promise.resolve({});
     });
@@ -397,16 +413,16 @@ describe("gateway server service initialization lifecycle", () => {
     };
 
     await service.refreshData();
-    // Exactly one hint: config.get only — the plain FORBIDDEN on 'status'
+    // Exactly one hint: doctor.memory.status only — the plain FORBIDDEN on 'status'
     // carries no missingScopes and is deliberately excluded.
     expect(service.getSnapshot().scopeHints).toEqual([
-      { method: "config.get", missingScopes: ["operator.admin"] },
+      { method: "doctor.memory.status", missingScopes: ["operator.admin"] },
     ]);
 
-    // Scope fixed on the gateway: config.get resolves now. Hints are reset
+    // Scope fixed on the gateway: doctor.memory.status resolves now. Hints are reset
     // per refresh — they only describe the current cycle.
     call.mockImplementation((method: string) => {
-      if (method === "config.get") return Promise.resolve({});
+      if (method === "doctor.memory.status") return Promise.resolve({});
       if (method === "status") return Promise.reject(plainForbiddenError);
       return Promise.resolve({});
     });
@@ -643,130 +659,7 @@ describe("gateway server service initialization lifecycle", () => {
 
   // --- Progress cards (agent-scoped, gateway >= 2026.9) ---
 
-  it("fetches progressCard.get with { sessionKey } params when capability + method are advertised", async () => {
-    const service = new GatewayServerService() as unknown as {
-      refreshData: () => Promise<void>;
-      getSnapshot: () => {
-        progressCards: Record<
-          string,
-          {
-            sessionKey: string;
-            title?: string;
-            steps: Array<{ step: string; status: string }>;
-          }
-        >;
-      };
-      client: {
-        connectionState: string;
-        availableMethods: string[];
-        helloOk?: {
-          features: { methods: string[]; capabilities: string[] };
-        };
-        call: ReturnType<typeof vi.fn>;
-      };
-    };
 
-    const advertised = [
-      "status",
-      "agents.list",
-      "sessions.list",
-      "cron.list",
-      "cron.runs",
-      "models.list",
-      "health",
-      "system-presence",
-      "usage.cost",
-      "usage.status",
-      "tools.catalog",
-      "skills.status",
-      "channels.status",
-      "cron.status",
-      "doctor.memory.status",
-      "config.get",
-      "agents.files.list",
-      "progressCard.get",
-    ];
-
-    const call =
-      vi.fn<
-        (method: string, params?: Record<string, unknown>) => Promise<unknown>
-      >();
-    call.mockImplementation((method: string) => {
-      if (method === "sessions.list") {
-        return Promise.resolve({
-          sessions: [
-            { key: "agent:ceo:main", agentId: "ceo", lastActivityAt: 1000 },
-            { key: "agent:ops:main", agentId: "ops", lastActivityAt: 2000 },
-          ],
-        });
-      }
-      if (method === "progressCard.get") {
-        return Promise.resolve({
-          sessionKey: "agent:ceo:main",
-          title: "Migration",
-          steps: [{ step: "fix deps", status: "in_progress" }],
-        });
-      }
-      return Promise.resolve({});
-    });
-
-    service.client = {
-      connectionState: "connected",
-      availableMethods: advertised,
-      helloOk: {
-        features: {
-          methods: advertised,
-          capabilities: ["progress-card-agent-scope-v1"],
-        },
-      },
-      call,
-    };
-
-    await service.refreshData();
-
-    // One call per top session key, each carrying its { sessionKey } params.
-    expect(call).toHaveBeenCalledWith("progressCard.get", {
-      sessionKey: "agent:ceo:main",
-    });
-    expect(call).toHaveBeenCalledWith("progressCard.get", {
-      sessionKey: "agent:ops:main",
-    });
-    expect(service.getSnapshot().progressCards["agent:ceo:main"]?.title).toBe(
-      "Migration",
-    );
-  });
-
-  it("does NOT call progressCard.get when the capability is absent", async () => {
-    const service = new GatewayServerService() as unknown as {
-      refreshData: () => Promise<void>;
-      client: {
-        connectionState: string;
-        availableMethods: string[];
-        helloOk?: {
-          features: { methods: string[]; capabilities: string[] };
-        };
-        call: ReturnType<typeof vi.fn>;
-      };
-    };
-
-    // Method advertised but the agent-scope capability is missing → gate holds.
-    const methods = ["status", "sessions.list", "progressCard.get"];
-    const call = vi.fn<(method: string) => Promise<unknown>>();
-    call.mockResolvedValue({});
-
-    service.client = {
-      connectionState: "connected",
-      availableMethods: methods,
-      helloOk: { features: { methods, capabilities: ["agent-kind"] } },
-      call,
-    };
-
-    await service.refreshData();
-    const progressCalls = call.mock.calls.filter(
-      ([method]) => method === "progressCard.get",
-    );
-    expect(progressCalls).toHaveLength(0);
-  });
 
   // --- activeRunIds snapshot/delta semantics ---
 
@@ -840,34 +733,6 @@ describe("gateway server service initialization lifecycle", () => {
     expect(service.getSnapshot().activeRunIds).toEqual([]);
   });
 
-  it("progressCard.changed only schedules invalidation — cache untouched by payload", async () => {
-    vi.useFakeTimers();
-    try {
-      const service = new GatewayServerService() as unknown as {
-        handleGatewayEvent: (event: {
-          type: "event";
-          event: string;
-          payload?: unknown;
-        }) => void;
-        getSnapshot: () => {
-          progressCards: Record<string, unknown>;
-        };
-      };
-
-      const before = service.getSnapshot().progressCards;
-      service.handleGatewayEvent({
-        type: "event",
-        event: "progressCard.changed",
-        payload: { sessionKey: "agent:ceo:main", steps: "garbage-shape" },
-      });
-      // Invalidation-only: the event payload must not patch the cache.
-      // (getSnapshot structuredClones, so compare by value, not reference.)
-      expect(service.getSnapshot().progressCards).toEqual(before);
-      expect(service.getSnapshot().progressCards).toEqual({});
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });
 
 describe("parseMaxProtocol (OPENCLAW_GATEWAY_MAX_PROTOCOL)", () => {

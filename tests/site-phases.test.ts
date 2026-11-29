@@ -28,20 +28,17 @@ describe("architecture and release-governance hardening checks", () => {
     expect(baseLayout).toContain('<meta name="color-scheme" content="dark" />');
   });
 
-  it("renders live-data-driven index with Hero and GatewayBootstrap only", async () => {
+  it("renders the live index from SiteHeader and GatewayBootstrap only", async () => {
     const index = await read("src/pages/index.astro");
-    expect(index).toContain(
-      "import Hero from '../components/landing/Hero.astro';",
-    );
-    expect(index).toContain("<Hero");
+    expect(index).toContain("import SiteHeader from '../components/SiteHeader.astro';");
+    expect(index).toContain("<SiteHeader");
     expect(index).toContain(
       "import GatewayBootstrap from '../components/dashboard/GatewayBootstrap.astro';",
     );
     expect(index).toContain("<GatewayBootstrap");
-    // Static data components removed — all operational data is live
+    // Static data components and the old hero are gone: all data is live.
+    expect(index).not.toContain("Hero");
     expect(index).not.toContain("AgentFamily");
-    expect(index).not.toContain("Capabilities");
-    expect(index).not.toContain("Infrastructure");
     expect(index).not.toContain("LiveDashboardPreview");
     expect(index).not.toContain("expectedProviders");
   });
@@ -78,54 +75,47 @@ describe("architecture and release-governance hardening checks", () => {
     expect(types).toContain('| "handshaking"');
   });
 
-  it("includes phase 4 live operations panel containers", async () => {
-    const gatewayPanel = await read(
-      "src/components/dashboard/GatewayBootstrap.astro",
-    );
+  it("renders sections and panels from the registry", async () => {
+    const gatewayPanel = await read("src/components/dashboard/GatewayBootstrap.astro");
     const panelConfig = await read("src/lib/dashboard/panel-config.ts");
-    expect(gatewayPanel).toContain("Live Operations Dashboard");
-    expect(gatewayPanel).toMatch(/id=["']gateway-agent-list["']/);
+    expect(gatewayPanel).toContain("visibleSections(privateViewEnabled)");
+    expect(gatewayPanel).toContain("PANEL_SIZE_CLASS");
     expect(gatewayPanel).toMatch(/id=["']gateway-event-list["']/);
     expect(gatewayPanel).toMatch(/id=["']gateway-event-filters["']/);
-    expect(gatewayPanel).toMatch(/id=["']gateway-stale-badge["']/);
-    expect(gatewayPanel).toMatch(/id=["']private-view-form["']/);
-    expect(gatewayPanel).toMatch(/id=["']private-preview["']/);
-    expect(gatewayPanel).toContain("Event Filter");
-    expect(gatewayPanel).not.toContain("gateway-incidents-only");
-    expect(panelConfig).toContain("gateway-cron-list");
-    expect(panelConfig).toContain("gateway-provider-list");
-    expect(panelConfig).toContain("gateway-usage-cost-list");
-    expect(panelConfig).toContain("gateway-tool-catalog-list");
-    expect(panelConfig).toContain("gateway-skills-list");
-    expect(panelConfig).toContain("gateway-channels-status-list");
-    expect(panelConfig).toContain("gateway-cron-scheduler-list");
-    expect(panelConfig).toContain("gateway-memory-status-list");
+    expect(gatewayPanel).toContain("The operator view adds");
+    for (const id of [
+      "gateway-status-list",
+      "gateway-health-list",
+      "gateway-agent-list",
+      "gateway-cron-list",
+      "gateway-usage-cost-list",
+      "gateway-tool-catalog-list",
+      "gateway-skills-list",
+      "gateway-memory-status-list",
+    ]) {
+      expect(panelConfig).toContain(id);
+    }
+    // Removed in the redesign (dead, duplicate, or retired upstream).
+    for (const id of ["gateway-provider-list", "gateway-file-tracking-list", "gateway-config-schema-list", "gateway-task-ledger-list"]) {
+      expect(panelConfig).not.toContain(id);
+    }
   });
 
-  it("wires Hero to live gateway state with DOM targets", async () => {
-    const hero = await read("src/components/landing/Hero.astro");
+  it("wires the header KPIs and operator controls to the client", async () => {
+    const header = await read("src/components/SiteHeader.astro");
     const bootstrap = await read("src/lib/dashboard/bootstrap.ts");
-
-    expect(hero).toMatch(/id=["']hero-agent-count["']/);
-    expect(hero).toMatch(/id=["']hero-status-dot["']/);
-    expect(hero).toMatch(/id=["']hero-status-text["']/);
-    expect(hero).not.toContain("agentCount");
-    expect(hero).not.toContain("statusLine");
-    expect(bootstrap).toContain("heroAgentCountEl");
-    expect(bootstrap).toContain("heroStatusDotEl");
-    expect(bootstrap).toContain("heroStatusTextEl");
+    for (const id of ["fleet-status", "kpi-agents", "kpi-channels", "kpi-cron", "kpi-updated", "gateway-message", "private-view-form", "private-view-lock"]) {
+      expect(header).toContain(`id="${id}"`);
+      expect(bootstrap).toContain(`"${id}"`);
+    }
   });
 
-  it("includes phase 5 reconnect and loading hardening controls", async () => {
-    const gatewayPanel = await read(
-      "src/components/dashboard/GatewayBootstrap.astro",
-    );
+  it("includes reconnect and loading hardening", async () => {
     const styles = await read("src/styles/global.css");
     const bootstrap = await read("src/lib/dashboard/bootstrap.ts");
-
-    expect(gatewayPanel).toMatch(/id=["']gateway-retry["']/);
-    expect(bootstrap).toContain("renderSkeletons");
-    expect(bootstrap).toContain("scheduleRefresh");
+    expect(bootstrap).toContain("renderSkeletonRows");
+    expect(bootstrap).toContain("REFRESH_INTERVAL_MS");
+    expect(bootstrap).toContain("SSE_REOPEN_DELAY_MS");
     expect(styles).toContain(".terminal-button");
     expect(styles).toContain(".skeleton-row");
   });
@@ -294,12 +284,12 @@ describe("architecture and release-governance hardening checks", () => {
 
   it("injects theme vars style and data-cs-theme attribute in Base layout", async () => {
     const base = await read("src/layouts/Base.astro");
+    const header = await read("src/components/SiteHeader.astro");
     expect(base).toContain("data-cs-theme={theme.id}");
     expect(base).toContain("cs-theme-vars");
-    expect(base).toContain(
-      "import { resolveTheme, listThemes } from '../config/themes'",
-    );
-    expect(base).toContain("<ThemeSwitcher");
+    expect(base).toContain("import { resolveTheme } from '../config/themes'");
+    // The switcher lives in the sticky header (it overlapped content when fixed).
+    expect(header).toContain("<ThemeSwitcher");
   });
 
   it("ships a theme switcher component with select", async () => {

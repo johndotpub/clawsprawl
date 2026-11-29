@@ -10,10 +10,7 @@ import type { MainframeProfile } from './types';
 export const publicDemoProfile: MainframeProfile = {
   id: 'public-demo',
   label: 'Public Demo',
-  heroTag: 'ClawSprawl / Open Mainframe',
   heroTitle: 'Public Demo',
   heroDescription:
     'ClawSprawl is an open-source operations surface for orchestrating agent swarms, monitoring automation health, and triaging incidents in real time.',
-  statGateway: 'WS :18789',
-  statAccess: 'Internal or self-hosted',
 };

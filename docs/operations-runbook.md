@@ -29,8 +29,8 @@ Public usage panel data combines:
 - Check that the OpenClaw gateway is running on the expected host/port.
 - Validate `OPENCLAW_GATEWAY_TOKEN` is set correctly in the SSR server environment.
 - If private view is enabled, check `/api/private/health.json` for connection state and error counts.
-- Use Retry Connection button in dashboard after fix.
-- Check stale badge and reconnect/error counters for incident duration and severity.
+- The dashboard recovers on its own (reconnect backoff, SSE reopen, 30 s poll); reload the page to force it.
+- Check the header status pill and freshness, and (operator view) the Gateway panel's reconnect/error counters.
 
 ### Cron failures: Unknown Channel
 
@@ -56,7 +56,7 @@ flowchart TD
   CheckState -->|Yes| Net[Check gateway connectivity + token]
   CheckState -->|No| Panel[Inspect cron/provider panels]
   Net --> Health[Check /api/private/health.json]
-  Health --> Retry[Retry connection]
+  Health --> Retry[Wait for auto-reconnect or reload]
   Panel --> Feed[Unlock private view if deeper event detail is needed]
   Retry --> Verify[Verify recovery in dashboard]
   Feed --> Verify
