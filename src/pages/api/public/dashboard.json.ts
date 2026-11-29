@@ -7,15 +7,8 @@ export const GET: APIRoute = async () => {
   const service = getServerService();
   await initializeService();
 
-  const snapshot = buildPublicSnapshot(service.getSnapshot());
-  // Serialize directly from buildPublicSnapshot output — no manual field list.
-  // sessionsByAgent is a Map and must be converted to a plain object for JSON.
-  const serializable = {
-    ...snapshot,
-    sessionsByAgent: {},
-  };
-
-  return new Response(JSON.stringify(serializable), {
+  // The status-page allowlist, serialized as-is: nothing else may be added.
+  return new Response(JSON.stringify(buildPublicSnapshot(service.getSnapshot())), {
     status: 200,
     headers: {
       'Content-Type': 'application/json',

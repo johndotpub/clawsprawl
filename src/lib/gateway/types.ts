@@ -623,74 +623,10 @@ export interface MemoryStatusResponse {
   };
 }
 
-/** Normalized progress card from `progressCard.get` (agent-scoped, gateway ≥ 2026.9).
- *
- * The gateway publishes one card per session (addressable by `sessionKey`, plus
- * `agentId` under agent-scope) with at most 50 steps and at most one step
- * `in_progress` at a time. Events: `progressCard.changed`.
- *
- * Tolerant by design: only `steps` is guaranteed — everything else is optional
- * so an older/gateway-variant payload still normalizes.
- */
-export interface ProgressCard {
-  /** Session key the card belongs to (e.g. `agent:ceo:main`). */
-  sessionKey: string;
-  /** Owning agent id when the gateway advertises agent-scoped cards. */
-  agentId?: string;
-  /** Human-readable card title. */
-  title?: string;
-  /** Step list — max 50 entries, at most one `in_progress` at a time. */
-  steps: Array<{
-    step: string;
-    status: "pending" | "in_progress" | "completed";
-  }>;
-  /** ISO timestamp of the last card update. */
-  updatedAt?: string;
-}
 
 // --- RPC response types (panels with working RPC data sources) ---
 
-/** File status entry from `agents.files.list` RPC. */
-export interface FileStatusEntry {
-  path: string;
-  status: string;
-  language?: string;
-  sizeBytes?: number;
-  modifiedAt?: number;
-  [key: string]: unknown;
-}
 
-/** Gateway configuration snapshot from `config.get` RPC. */
-export interface ConfigResponse {
-  /** Raw config key-value pairs — structure varies by gateway version. */
-  [key: string]: unknown;
-}
-
-/** Session detail entry derived from `sessions.list` RPC data. */
-export interface SessionDetailEntry {
-  /** Session key (e.g. `agent:ceo:main`). */
-  key: string;
-  /** Agent that owns this session. */
-  agentId: string;
-  /** Human-readable display name. */
-  displayName?: string;
-  /** Current session status (running, idle, closed, error). */
-  status: string;
-  /** Session kind (persistent, ephemeral). */
-  kind?: string;
-  /** Channel the session is bound to. */
-  channel?: string;
-  /** Number of messages in the session. */
-  messageCount?: number;
-  /** Total token usage for this session. */
-  tokenCount?: number;
-  /** Epoch-ms of last activity. */
-  lastActivityAt?: number;
-  /** Epoch-ms of session creation. */
-  createdAt?: number;
-  /** Extra fields from gateway. */
-  [key: string]: unknown;
-}
 
 // --- Phase 3 RPC response types (read-only dashboard panels, OpenClaw 2026.9) ---
 
@@ -735,17 +671,6 @@ export interface NodeFleetEntry {
   [key: string]: unknown;
 }
 
-/** Gateway stability/lane event from `diagnostics.stability` RPC. */
-export interface StabilityEntry {
-  /** Bucket label (timestamp or sequence string). */
-  ts: string;
-  /** Event kind/type/name. */
-  kind: string;
-  /** Human-readable summary/message. */
-  summary?: string;
-  /** Extra fields from gateway. */
-  [key: string]: unknown;
-}
 
 /** Audit timeline entry from `audit.activity.list` RPC. */
 export interface AuditTimelineEntry {
@@ -763,19 +688,6 @@ export interface AuditTimelineEntry {
   [key: string]: unknown;
 }
 
-/** Config schema entry from `config.schema` RPC (keyed by config key). */
-export interface ConfigSchemaEntry {
-  /** Schema type of the value. */
-  type?: string;
-  /** Human-readable description. */
-  description?: string;
-  /** Default value (shape varies — passed through untouched). */
-  default?: unknown;
-  /** Config path the key maps to. */
-  path?: string;
-  /** Extra fields from gateway. */
-  [key: string]: unknown;
-}
 
 /** Skill proposal entry from `skills.proposals.list` RPC. */
 export interface SkillProposalEntry {

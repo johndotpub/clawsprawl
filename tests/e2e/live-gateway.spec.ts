@@ -75,57 +75,25 @@ test.describe('live gateway integration', () => {
     expect(pingReceived).toBe(true);
   });
 
-  test('homepage renders public dashboard by default with locked private preview', async ({ page }) => {
+  test('homepage renders the public status page by default', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page.locator('#gateway-connection-state')).toContainText('connected', { timeout: 15_000 });
-
-    await expect(page.locator('#gateway-agent-list')).not.toContainText('Loading');
+    await expect(page.locator('#fleet-status')).not.toHaveText('unknown', { timeout: 15_000 });
     await expect(page.locator('#gateway-agent-list li').first()).toBeVisible({ timeout: 5_000 });
 
-    const publicPanelIds = [
-      'gateway-agent-list', 'gateway-cron-list', 'gateway-provider-list',
-      'gateway-model-list', 'gateway-health-list', 'gateway-status-list',
-      'gateway-usage-cost-list', 'gateway-tool-catalog-list', 'gateway-skills-list',
-      'gateway-channels-status-list', 'gateway-cron-scheduler-list', 'gateway-memory-status-list',
-    ];
-
-    for (const id of publicPanelIds) {
+    for (const id of ['gateway-status-list', 'gateway-health-list', 'gateway-agent-list', 'gateway-cron-list', 'gateway-usage-cost-list', 'gateway-tool-catalog-list', 'gateway-skills-list']) {
       await expect(page.locator(`#${id}`)).toBeVisible();
     }
-
-    await expect(page.locator('#gateway-event-list')).toHaveCount(0);
-    await expect(page.locator('#gateway-session-list')).toHaveCount(0);
-    await expect(page.locator('#gateway-presence-list')).toHaveCount(0);
-    await expect(page.locator('#private-preview')).toBeVisible();
-
-    await expect(page.locator('#hero-status-text')).toContainText('online');
+    for (const id of ['gateway-event-list', 'gateway-session-list', 'gateway-model-list', 'gateway-presence-list']) {
+      await expect(page.locator(`#${id}`)).toHaveCount(0);
+    }
+    await expect(page.getByText('The operator view adds')).toBeVisible();
   });
 
-  test('dashboard shows real models from live gateway', async ({ page, request }) => {
-    // Skip when the live gateway has no models configured (empty cluster state).
-    const snapshot = await request.get('/api/public/dashboard.json');
-    const data = await snapshot.json();
-    test.skip(!Array.isArray(data.models) || data.models.length === 0, 'no models configured on the live gateway');
-
-    await page.goto('/');
-    await expect(page.locator('#gateway-connection-state')).toContainText('connected', { timeout: 15_000 });
-
-    // The public model list (from models.list) should have at least one row.
-    // (usageStatus providers are redacted from the public snapshot — see M19.)
-    const modelHtml = await page.locator('#gateway-model-list').innerHTML();
-    expect(modelHtml).not.toContain('No models loaded.');
-    expect(modelHtml).toContain('ctx:');
-  });
-
-  test('retry button triggers dashboard re-fetch', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.locator('#gateway-connection-state')).toContainText('connected', { timeout: 15_000 });
-
-    // Click retry button
-    await page.click('#gateway-retry');
-
-    // Dashboard should still show connected after re-bootstrap
-    await expect(page.locator('#gateway-connection-state')).toContainText('connected', { timeout: 10_000 });
+  test('public snapshot exposes only the fleet summary', async ({ request }) => {
+    const data = await (await request.get('/api/public/dashboard.json')).json();
+    expect(Object.keys(data).sort()).toEqual(['connectionState', 'lastSuccessfulSnapshotAt', 'lastUpdatedAt', 'shutdown', 'stale', 'summary']);
+    expect(Array.isArray(data.summary.agents)).toBe(true);
+    expect(data.models).toBeUndefined();
   });
 });

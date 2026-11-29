@@ -1,8 +1,7 @@
 /**
  * Mainframe profile — branding-only configuration for dashboard chrome.
  *
- * Profiles control hero section copy, cluster labels, and gateway display
- * metadata. They contain **zero** operational data — all agent/session/model
+ * Profiles control the header title and tagline. They contain **zero** operational data — all agent/session/model
  * information comes exclusively from the live WebSocket connection.
  *
  * @see {@link resolveMainframeProfile} in `index.ts` for runtime resolution.
@@ -12,14 +11,14 @@ export interface MainframeProfile {
   id: string;
   /** Human-readable display label (e.g. `"Sprawl Lab"`). */
   label: string;
-  /** Subtitle tag rendered above the hero title (e.g. `"ClawSprawl / Neon Grid"`). */
-  heroTag: string;
-  /** Primary hero heading text. */
+  /** Header title (e.g. `"Sprawl Lab"`). */
   heroTitle: string;
-  /** Hero description paragraph — one or two sentences of marketing copy. */
+  /** Header tagline: one sentence shown under the title on wide screens. */
   heroDescription: string;
-  /** Gateway connection display string (e.g. `"WS :18789"`). Cosmetic only. */
-  statGateway: string;
-  /** Access model display string (e.g. `"VPN or private mesh"`). Cosmetic only. */
-  statAccess: string;
+  /** @deprecated Unused since the header redesign; kept so existing local profiles still compile. */
+  heroTag?: string;
+  /** @deprecated Unused: the gateway port is no longer shown (recon surface). */
+  statGateway?: string;
+  /** @deprecated Unused since the header redesign. */
+  statAccess?: string;
 }
