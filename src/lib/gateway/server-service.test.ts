@@ -57,6 +57,37 @@ describe("gateway server service initialization lifecycle", () => {
     expect(connect).toHaveBeenCalledTimes(2);
   });
 
+  it("schedules one retry after a retryable initial-connect failure, honoring retryAfterMs", async () => {
+    vi.useFakeTimers();
+    try {
+      const service = new GatewayServerService() as unknown as {
+        initialize: () => Promise<void>;
+        destroy: () => void;
+        client: { connect: ReturnType<typeof vi.fn>; call: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn>; connectionState: string };
+      };
+      const unavailable = Object.assign(new Error("startup-sidecars"), { retryable: true, retryAfterMs: 3_000 });
+      const connect = vi.fn().mockRejectedValueOnce(unavailable).mockResolvedValue(HELLO_OK_FIXTURE);
+      service.client = { connect, call: vi.fn().mockResolvedValue(null), disconnect: vi.fn(), connectionState: "connected" };
+
+      await service.initialize();
+      expect(connect).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(connect).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(connect).toHaveBeenCalledTimes(2);
+
+      // Non-retryable failures do not self-schedule.
+      connect.mockReset().mockRejectedValue(new Error("AUTH_TOKEN_MISMATCH"));
+      (service as unknown as { initialized: boolean }).initialized = false;
+      await service.initialize();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(connect).toHaveBeenCalledTimes(1);
+      service.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("deduplicates concurrent initialize calls into a single connect attempt", async () => {
     let resolveConnect: ((value: typeof HELLO_OK_FIXTURE) => void) | null =
       null;

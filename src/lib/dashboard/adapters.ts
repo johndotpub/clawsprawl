@@ -428,6 +428,7 @@ export function normalizePresence(payload: unknown): PresenceEntry[] {
       ...optionalString("instanceId", rec.instanceId),
       ...optionalString("connectionId", rec.connectionId),
       ...optionalString("clientId", rec.clientId),
+      ...optionalNumber("connectionLastActivityAt", rec.connectionLastActivityAt),
     };
   });
 
@@ -443,8 +444,11 @@ export function normalizePresence(payload: unknown): PresenceEntry[] {
       unkeyed.push(row);
       continue;
     }
+    // Most recently active connection wins (per-connection activity when the
+    // gateway reports it, else the row timestamp).
     const current = byDevice.get(key);
-    if (!current || row.ts > current.ts) byDevice.set(key, row);
+    const activity = (r: PresenceEntry) => r.connectionLastActivityAt ?? r.ts;
+    if (!current || activity(row) > activity(current)) byDevice.set(key, row);
   }
   return [...byDevice.values(), ...unkeyed];
 }
