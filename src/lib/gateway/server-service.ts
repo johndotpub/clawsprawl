@@ -39,7 +39,6 @@ import {
   normalizeSkillsStatus,
   normalizeStability,
   normalizeStatus,
-  normalizeTaskLedger,
   normalizeToolsCatalog,
   normalizeUsageCost,
   normalizeUsageStatus,
@@ -57,7 +56,6 @@ import type {
   SessionDetailEntry,
   SkillProposalEntry,
   StabilityEntry,
-  TaskLedgerEntry,
   UsageTimeseriesEntry,
 } from "./types";
 import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
@@ -189,8 +187,6 @@ export interface DashboardSnapshot {
   progressCards: Record<string, ProgressCard>;
   /** Session keys with an active agent run — `activeRunIds` snapshot/delta events (omission = no change, null = none). */
   activeRunIds: string[];
-  /** Task ledger rows from `tasks.list` (read-only panel, gateway ≥ 2026.9). */
-  taskLedger: TaskLedgerEntry[] | null;
   /** Usage/cost timeseries buckets from `sessions.usage.timeseries` (read-only panel). */
   usageTimeseries: UsageTimeseriesEntry[] | null;
   /** Node fleet rows from `node.list` (read-only panel). */
@@ -283,7 +279,6 @@ export class GatewayServerService {
     scopeHints: [],
     progressCards: {},
     activeRunIds: [],
-    taskLedger: null,
     usageTimeseries: null,
     nodeFleet: null,
     stability: null,
@@ -463,6 +458,14 @@ export class GatewayServerService {
             "Generate a device identity with `npm run setup:device` and set " +
             "CLAWSPRAWL_DEVICE_PUBLIC_KEY / CLAWSPRAWL_DEVICE_PRIVATE_KEY (and approve the " +
             "pending pairing on the gateway with `openclaw devices approve <id>`).",
+        );
+      }
+      // OpenClaw >= 2026.9.7: the device is paired but holds no operator role.
+      // Not a credential problem, so retrying is fine once an admin grants it.
+      if ((err as { code?: unknown })?.code === "OPERATOR_ACCESS_DENIED" || /OPERATOR_ACCESS_DENIED/.test(msg)) {
+        console.warn(
+          "[clawsprawl:server] gateway denied operator access for this device. " +
+            "Ask a gateway admin to grant it an operator role (operator.read is enough).",
         );
       }
       console.warn("[clawsprawl:server] gateway bootstrap failed:", err);
@@ -954,7 +957,6 @@ export class GatewayServerService {
       // Gated individually by callIfAvailable on the advertised method
       // surface; absent methods yield null → panels render empty state.
       const [
-        taskLedger,
         usageTimeseries,
         nodeFleet,
         stability,
@@ -962,7 +964,6 @@ export class GatewayServerService {
         configSchema,
         skillProposals,
       ] = await Promise.all([
-        this.callIfAvailable("tasks.list"),
         this.callIfAvailable("sessions.usage.timeseries"),
         this.callIfAvailable("node.list"),
         this.callIfAvailable("diagnostics.stability"),
@@ -971,11 +972,6 @@ export class GatewayServerService {
         this.callIfAvailable("skills.proposals.list"),
       ]);
 
-      const nTaskLedger = this.safeNormalize(
-        "taskLedger",
-        taskLedger,
-        normalizeTaskLedger,
-      );
       const nUsageTimeseries = this.safeNormalize(
         "usageTimeseries",
         usageTimeseries,
@@ -1007,7 +1003,6 @@ export class GatewayServerService {
         normalizeSkillProposals,
       );
 
-      if (nTaskLedger !== undefined) this.cache.taskLedger = nTaskLedger;
       if (nUsageTimeseries !== undefined)
         this.cache.usageTimeseries = nUsageTimeseries;
       if (nNodeFleet !== undefined) this.cache.nodeFleet = nNodeFleet;

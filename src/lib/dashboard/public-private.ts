@@ -226,8 +226,7 @@ export function buildPublicSnapshot(
     // activity — private-only. Public view renders neither.
     progressCards: {},
     activeRunIds: [],
-    // Phase 3 panels are all private-read (fleet/task/audit/config surfaces).
-    taskLedger: null,
+    // Phase 3 panels are all private-read (fleet/audit/config surfaces).
     usageTimeseries: null,
     nodeFleet: null,
     stability: null,

@@ -184,8 +184,8 @@ Core (v0.43 baseline):
 Adopted in v0.42.76 (OpenClaw 2026.9 catch-up):
 
 - `progressCard.get` (capability-gated: `progress-card-agent-scope-v1`)
-- `tasks.list` (Task Ledger panel)
-- `sessions.usage.timeseries` (Usage Timeseries panel)
+- ~~`tasks.list` (Task Ledger panel)~~ retired: Tasks/TaskFlow removed upstream in OpenClaw 2026.9.7
+- `sessions.usage.timeseries` (Usage Timeseries panel; never listed in `features.methods`, so called via an unadvertised-read allowlist)
 - `node.list` (Node Fleet panel)
 - `diagnostics.stability` (Gateway Stability panel)
 - `audit.activity.list` (Audit Timeline panel)
@@ -202,7 +202,7 @@ The following were **stable/callable** as of the v2026.6/7 audit; several have s
 - `tts.status` / `tts.providers` (and `tts.speak` — operator.write, new in 2026.7.1)
 - `last-heartbeat`
 - `diagnostics.stability` (recommended WS live-feed RPC; complements the OTel export pipeline)
-- `tasks.list` / `tasks.get` (`tasks.cancel` — operator.write)
+- ~~`tasks.list` / `tasks.get`~~ removed upstream in 2026.9.7; successors are `cron.history` and `sessions.processes.list`
 - `audit.activity.list`
 - `agents.workspace.list` / `agents.workspace.get`
 - `artifacts.list` / `artifacts.get` / `artifacts.download`
@@ -223,7 +223,7 @@ Removed/renamed upstream (do not call): `node.pair.request` / `node.pair.verify`
 - Adopted in v0.42.76 (OpenClaw 2026.9 catch-up):
   - Capability registry expansion (`tool-events`, `session-scoped-events`, `usage-refreshing`) + `hello.features.capabilities` gating
   - Progress cards (`progressCard.get` + `progressCard.changed`, agent-scope capability)
-  - `tasks.list` → Task Ledger panel
+  - ~~`tasks.list` → Task Ledger panel~~ (retired: removed upstream in 2026.9.7)
   - `sessions.usage.timeseries` → Usage Timeseries panel
   - `node.list` → Node Fleet panel
   - `diagnostics.stability` → Gateway Stability panel
