@@ -68,7 +68,8 @@ function makeSnapshot(connectionState: string) {
 
 describe('initGatewayDashboard', () => {
   let elements = new Map<string, MockElement>();
-  let eventSources: Array<{ emit: (type: string, data?: unknown) => void }> = [];
+  type MockSource = { emit: (type: string, data?: unknown) => void; readyState: number; onerror?: (() => void) | null };
+  let eventSources: MockSource[] = [];
 
   async function flushAsyncWork(cycles = 12): Promise<void> {
     for (let i = 0; i < cycles; i += 1) {
@@ -127,6 +128,8 @@ describe('initGatewayDashboard', () => {
     });
 
     class MockEventSource {
+      static readonly CLOSED = 2;
+      readyState = 1;
       listeners = new Map<string, Array<(event: { data: string }) => void>>();
       onerror: (() => void) | null = null;
 
@@ -309,9 +312,94 @@ describe('initGatewayDashboard', () => {
     await flushAsyncWork();
 
     expect((window.location.reload as unknown as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
-    (eventSources[0] as { onerror?: () => void }).onerror?.();
-    (eventSources[1] as { onerror?: () => void }).onerror?.();
+    for (const source of eventSources.slice(0, 2)) {
+      source.readyState = 2;
+      source.onerror?.();
+    }
     expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('applies only the private snapshot when unlocked, and keeps it if a refresh fails', async () => {
+    installGlobals(true);
+    let privateCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/private/dashboard.json')) {
+        privateCalls += 1;
+        return privateCalls === 1
+          ? new Response(JSON.stringify({ ...makeSnapshot('connected'), memoryStatus: { ok: true } }), { status: 200 })
+          : new Response('boom', { status: 500 });
+      }
+      return new Response(JSON.stringify(makeSnapshot('connected')), { status: 200 });
+    });
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+    const privateHtml = () => PRIVATE_DASHBOARD_PANELS.map((panel) => elements.get(panel.id)?.innerHTML);
+    const before = privateHtml();
+
+    eventSources[1]?.emit('snapshot-updated');
+    await flushAsyncWork();
+
+    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/public/dashboard.json'))).toBe(false);
+    expect(privateHtml()).toEqual(before);
+  });
+
+  it('never leaves a panel on its loading skeleton when its output is unchanged', async () => {
+    installGlobals(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(makeSnapshot('connected')), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+
+    for (const panel of PUBLIC_DASHBOARD_PANELS) {
+      expect(elements.get(panel.id)?.innerHTML, panel.id).not.toContain('skeleton-row');
+    }
+  });
+
+  it('keeps the server stale flag instead of stamping the fetch as fresh', async () => {
+    installGlobals(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
+      ...makeSnapshot('connected'),
+      stale: true,
+      lastSuccessfulSnapshotAt: '2026-01-01T00:00:00.000Z',
+    }), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+
+    expect(elements.get('gateway-stale-badge')?.textContent).toContain('stale');
+  });
+
+  it('renders public cron health when the public snapshot nulls cron arrays', async () => {
+    installGlobals(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
+      ...makeSnapshot('connected'),
+      cronJobs: null,
+      cronRuns: null,
+    }), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+
+    expect(elements.get('gateway-cron-list')?.innerHTML).not.toContain('Panel render error');
+  });
+
+  it('reopens an SSE stream that the browser closed for good', async () => {
+    installGlobals(false);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(makeSnapshot('connected')), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+    expect(eventSources).toHaveLength(1);
+
+    const first = eventSources[0]!;
+    first.onerror?.();
+    expect(eventSources).toHaveLength(1);
+
+    first.readyState = 2;
+    first.onerror?.();
+    expect(eventSources).toHaveLength(2);
   });
 
   it('retries bootstrap when retry button is pressed', async () => {

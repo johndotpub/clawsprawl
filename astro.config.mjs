@@ -13,6 +13,14 @@ export default defineConfig({
   adapter: node({ mode: 'standalone' }),
   vite: {
     plugins: [tailwindcss()],
+    build: {
+      // Never inline assets. The CSP in Base.astro is `script-src 'self'` and
+      // `font-src 'self'`, so Vite's default inlining (inline <script> tags,
+      // data: font URIs under 4 KiB) was silently blocked in production: the
+      // theme switcher was dead and bundled fonts never loaded. Serving every
+      // asset as a file from 'self' keeps the CSP strict with no hashes.
+      assetsInlineLimit: 0,
+    },
     define: {
       __PACKAGE_VERSION__: JSON.stringify(pkg.version),
     },

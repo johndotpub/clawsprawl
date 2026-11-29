@@ -300,20 +300,24 @@ export const DASHBOARD_PANEL_DEFINITIONS: DashboardPanelDefinition[] = [
   },
 ];
 
-/** Dashboard panel count shown in connection status copy.
- *
- * The +2 accounts for the custom agent list and activity feed panels that are
- * authored directly in `GatewayBootstrap.astro` (not in `DASHBOARD_PANEL_DEFINITIONS`).
- * The +1 for private view accounts for the activity feed panel.
+/**
+ * Panels authored directly in `GatewayBootstrap.astro` rather than in
+ * `DASHBOARD_PANEL_DEFINITIONS`: the agent list (public) and the activity
+ * feed (private only).
  */
-export const DASHBOARD_PANEL_COUNT = DASHBOARD_PANEL_DEFINITIONS.length + 2;
+const AUTHORED_PUBLIC_PANELS = 1;
+const AUTHORED_PRIVATE_PANELS = 1;
 
-/** Compute the total panel count for the current view mode. */
+/** Total panel count across both views. */
+export const DASHBOARD_PANEL_COUNT =
+  DASHBOARD_PANEL_DEFINITIONS.length + AUTHORED_PUBLIC_PANELS + AUTHORED_PRIVATE_PANELS;
+
+/** Panels visible in the current view mode (shown in connection status copy). */
 export function computePanelCount(privateViewEnabled: boolean): number {
   return (
     PUBLIC_DASHBOARD_PANELS.length +
-    2 +
-    (privateViewEnabled ? PRIVATE_DASHBOARD_PANELS.length + 1 : 0)
+    AUTHORED_PUBLIC_PANELS +
+    (privateViewEnabled ? PRIVATE_DASHBOARD_PANELS.length + AUTHORED_PRIVATE_PANELS : 0)
   );
 }
 

@@ -29,7 +29,7 @@ const snapshot = {
     channels: {
       slack: {
         running: true,
-        probeOk: true,
+        probe: { ok: true, elapsedMs: 12, bot: { username: "secret-bot" } },
         botUsername: "secret-bot",
         lastError: "bad things",
       },
@@ -134,9 +134,10 @@ describe("public/private dashboard shaping", () => {
       jobs: 2,
       nextWakeAtMs: 123,
     });
+    // Nested probe shape kept (renderer reads probe.ok); bot/timing dropped.
     expect(publicSnapshot.health?.channels?.slack).toEqual({
       running: true,
-      probeOk: true,
+      probe: { ok: true },
     });
     expect(
       publicSnapshot.channelsStatus?.channelAccounts?.slack?.[0],
@@ -278,10 +279,7 @@ describe("public/private dashboard shaping", () => {
       malformed as unknown as DashboardSnapshot,
     );
     expect(publicSnapshot.health?.channelOrder).toEqual(["slack"]);
-    expect(publicSnapshot.health?.channels?.slack).toEqual({
-      running: false,
-      probeOk: false,
-    });
+    expect(publicSnapshot.health?.channels?.slack).toEqual({ running: false });
     expect(publicSnapshot.status?.sessions).toEqual({ count: 3, byAgent: [] });
     expect(publicSnapshot.status?.heartbeat).toEqual({
       defaultAgentId: "ceo",
