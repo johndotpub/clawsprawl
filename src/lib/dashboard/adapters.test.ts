@@ -232,6 +232,15 @@ describe('dashboard adapters', () => {
 
   // --- latestCronRunsByJob ---
 
+  it("latestCronRunsByJob picks the newest run regardless of input order", () => {
+    const runMap = latestCronRunsByJob([
+      { ts: 100, jobId: "nightly", status: "error" },
+      { ts: 300, jobId: "nightly", status: "ok" },
+      { ts: 200, jobId: "nightly", status: "error" },
+    ]);
+    expect(runMap.get("nightly")?.status).toBe("ok");
+  });
+
   it('maps latest cron runs by jobId and extracts error text', () => {
     const runMap = latestCronRunsByJob([
       { jobId: 'daily-backup', status: 'error', error: 'Unknown Channel', ts: 2 },

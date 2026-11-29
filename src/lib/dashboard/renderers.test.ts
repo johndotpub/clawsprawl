@@ -46,7 +46,7 @@ import {
   normalizeUsageTimeseries,
   normalizeProgressCard,
 } from "./adapters";
-import { SESSION_DISPLAY_LIMIT, extractTimestamp } from "./renderers/shared";
+import { SESSION_DISPLAY_LIMIT, badge, extractTimestamp } from "./renderers/shared";
 import type { ProgressCard } from "../gateway/types";
 
 const baseState: DashboardState = {
@@ -451,8 +451,8 @@ describe("dashboard renderers", () => {
       expect(formatAge(now - 172_800_000)).toBe("2d ago");
     });
 
-    it('returns "just now" for future timestamps', () => {
-      expect(formatAge(Date.now() + 10_000)).toBe("just now");
+    it('returns "in Ns" for future timestamps', () => {
+      expect(formatAge(Date.now() + 10_500)).toBe("in 10s");
     });
 
     it('formats zero seconds as "0s ago"', () => {
@@ -462,22 +462,35 @@ describe("dashboard renderers", () => {
 
   // --- extractTimestamp ---
 
-  it("extractTimestamp prefers payload.ts over seq", () => {
-    const ts = extractTimestamp({ ts: 1_700_000_000_000 }, 1);
-    expect(typeof ts).toBe("string");
-    expect(ts).not.toBe("now");
-    expect(ts).toMatch(/:/);
+  it("extractTimestamp prefers payload.ts over the receive time", () => {
+    const gatewayTs = new Date(2026, 0, 1, 9, 15, 0).getTime();
+    const receivedAt = new Date(2026, 0, 1, 18, 45, 0).getTime();
+    expect(extractTimestamp({ ts: gatewayTs }, receivedAt)).toBe(new Date(gatewayTs).toLocaleTimeString());
   });
 
-  it("extractTimestamp falls back to seq when ts is absent", () => {
-    const ts = extractTimestamp({}, 1_700_000_000_000);
-    expect(typeof ts).toBe("string");
-    expect(ts).not.toBe("now");
-    expect(ts).toMatch(/:/);
+  it("extractTimestamp falls back to the receive time when ts is absent", () => {
+    const receivedAt = new Date(2026, 0, 1, 18, 45, 0).getTime();
+    expect(extractTimestamp({}, receivedAt)).toBe(new Date(receivedAt).toLocaleTimeString());
   });
 
-  it('extractTimestamp returns "now" when neither ts nor seq is numeric', () => {
-    expect(extractTimestamp({}, "not-a-number")).toBe("now");
+  it('extractTimestamp returns "now" when neither is available', () => {
+    expect(extractTimestamp({ ts: "not-a-number" })).toBe("now");
+  });
+
+  // --- badge / formatAge regressions ---
+
+  it("badge escapes gateway-supplied text", () => {
+    const html = badge("warn", '<img src=x onerror=alert(1)>');
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+  });
+
+  it("formatAge renders past, future, and skew", () => {
+    const now = Date.now();
+    expect(formatAge(now - 5 * 60_000)).toBe("5m ago");
+    expect(formatAge(now + 32 * 60_000 + 500)).toBe("in 32m");
+    expect(formatAge(now + 2 * 3_600_000 + 500)).toBe("in 2h");
+    expect(formatAge(now + 300)).toBe("just now");
   });
 
   // --- formatContextWindow ---
@@ -1894,6 +1907,7 @@ describe("dashboard renderers", () => {
       expect(html).toContain("lorica");
       expect(html).toContain("connected");
       expect(html).toContain("mem:");
+      expect(html).toContain("cpus: 16");
     });
 
     it("renders empty state for null", () => {

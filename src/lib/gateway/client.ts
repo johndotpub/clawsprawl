@@ -63,6 +63,15 @@ export function verifyGatewayNonce(
   return true;
 }
 
+/** Detach every handler, then close, so a retired socket emits nothing. */
+function closeDetached(ws: WebSocket): void {
+  ws.onopen = null;
+  ws.onclose = null;
+  ws.onerror = null;
+  ws.onmessage = null;
+  ws.close();
+}
+
 /** Callback invoked whenever the connection state changes. */
 type StateListener = (state: ConnectionState) => void;
 
@@ -155,6 +164,12 @@ export class GatewayClient {
   private pending = new Map<string, PendingRequest>();
   private activeConnectUrl: string;
   private connectInFlight: Promise<HelloOk> | null = null;
+  /**
+   * Bumped by disconnect(). A handshake that completes under an older
+   * generation is discarded, so disconnect() also cancels in-flight connects
+   * (including a fallback attempt started after it).
+   */
+  private generation = 0;
   private requestIdGenerator = createRequestIdGenerator();
   private primaryRetryTimer: ReturnType<typeof setInterval> | null = null;
   private static readonly PRIMARY_RETRY_INTERVAL_MS = 60_000;
@@ -261,10 +276,12 @@ export class GatewayClient {
   }
 
   private async openSocketWithFallback(): Promise<HelloOk> {
+    const generation = this.generation;
     try {
       return await this.openSocket(this.activeConnectUrl);
     } catch (err) {
       if (
+        generation !== this.generation ||
         !this.options.fallbackUrl ||
         this.activeConnectUrl === this.options.fallbackUrl
       ) {
@@ -281,6 +298,7 @@ export class GatewayClient {
    * @returns void
    */
   disconnect(): void {
+    this.generation += 1;
     this.reconnectEnabled = false;
     this._helloOk = null;
     this.clearPending(new Error("Disconnected"));
@@ -290,11 +308,7 @@ export class GatewayClient {
       this.reconnectTimer = null;
     }
     if (this.socket) {
-      this.socket.onopen = null;
-      this.socket.onclose = null;
-      this.socket.onerror = null;
-      this.socket.onmessage = null;
-      this.socket.close();
+      closeDetached(this.socket);
       this.socket = null;
     }
     this.setState("disconnected");
@@ -381,6 +395,11 @@ export class GatewayClient {
     if (this.options.origin) {
       wsOptions.headers = { Origin: this.options.origin };
     }
+    // Loopback guard runs before dialing so the shared token is never sent to
+    // a non-loopback host, and checks the URL actually being dialled (the
+    // fallback too). It throws, which rejects this async call immediately.
+    verifyGatewayNonce("", targetUrl);
+    const generation = this.generation;
     let ws: WebSocket;
     if (Object.keys(wsOptions).length > 0) {
       // SAFETY: Node's undici WebSocket accepts an options object (headers/dispatcher)
@@ -392,17 +411,27 @@ export class GatewayClient {
     } else {
       ws = new WebSocket(targetUrl);
     }
-    this.socket = ws;
+    // `this.socket` is only assigned once the handshake succeeds (see
+    // onSuccess). Until then, events from this attempt cannot clobber the
+    // live socket: a late close from a timed-out primary, or a failed
+    // primary-retry while the fallback is connected.
 
     return new Promise<HelloOk>((resolve, reject) => {
       let handshakeComplete = false;
 
-      const timeout = setTimeout(() => {
-        if (!handshakeComplete) {
-          ws.close();
-          reject(new Error("Connection timed out"));
-        }
-      }, this.options.connectTimeoutMs);
+      // Every pre-handshake failure settles the attempt the same way. Handlers
+      // are detached before closing, so a late frame from this dead attempt
+      // (e.g. a hello-ok arriving after the timeout, while the fallback is
+      // already live) can never be processed or replace the live socket.
+      const fail = (err: Error): void => {
+        if (handshakeComplete) return;
+        handshakeComplete = true;
+        clearTimeout(timeout);
+        closeDetached(ws);
+        reject(err);
+      };
+
+      const timeout = setTimeout(() => fail(new Error("Connection timed out")), this.options.connectTimeoutMs);
 
       // The `ws` package (Node) emits 'unexpected-response' with the HTTP
       // response when the upgrade fails (e.g. 503 Service Unavailable). The
@@ -419,52 +448,49 @@ export class GatewayClient {
             | { statusCode?: number; statusMessage?: string }
             | undefined;
           const status = res?.statusCode ?? 0;
-          clearTimeout(timeout);
           // 5xx upgrade failures are transient (gateway starting/restarting).
           // Other statuses are auth/misconfig failures — keep them non-retryable
           // and report the generic socket error (as the absent-listener path did).
-          if (status >= 500) {
-            reject(
-              gatewayUnavailableError(
-                `Gateway unavailable during handshake (HTTP ${status}${res?.statusMessage ? ` ${res.statusMessage}` : ""})`,
-              ),
-            );
-          } else {
-            reject(new Error("Socket error"));
-          }
+          fail(
+            status >= 500
+              ? gatewayUnavailableError(
+                  `Gateway unavailable during handshake (HTTP ${status}${res?.statusMessage ? ` ${res.statusMessage}` : ""})`,
+                )
+              : new Error("Socket error"),
+          );
         });
       }
 
       ws.onopen = () => {
-        this.setState("handshaking");
+        // A primary-retry handshake runs while the fallback is connected;
+        // it must not flip the visible state.
+        if (!this.socket) this.setState("handshaking");
       };
 
       ws.onerror = (event?: unknown) => {
-        if (!handshakeComplete) {
-          clearTimeout(timeout);
-          const cause = (event as { error?: unknown })?.error ?? event;
-          // Without an HTTP response (runtimes with no 'unexpected-response'
-          // support) a pre-handshake error is treated as potentially transient:
-          // connection-refused and DNS failures are indistinguishable here.
-          reject(
-            isRetryableSocketError(cause) || typeof emitter.on !== "function"
-              ? gatewayUnavailableError("Socket error")
-              : new Error("Socket error"),
-          );
-        }
+        const cause = (event as { error?: unknown })?.error ?? event;
+        // Without an HTTP response (runtimes with no 'unexpected-response'
+        // support) a pre-handshake error is treated as potentially transient:
+        // connection-refused and DNS failures are indistinguishable here.
+        fail(
+          isRetryableSocketError(cause) || typeof emitter.on !== "function"
+            ? gatewayUnavailableError("Socket error")
+            : new Error("Socket error"),
+        );
       };
 
       ws.onclose = () => {
-        this.socket = null;
         if (!handshakeComplete) {
-          clearTimeout(timeout);
           // A dropped upgrade is retryable when the caller opted into reconnect.
-          reject(
+          fail(
             this.options.reconnect
               ? gatewayUnavailableError("Socket closed during handshake")
               : new Error("Socket closed during handshake"),
           );
         } else {
+          // Ignore closes from a socket that has since been replaced.
+          if (this.socket !== ws) return;
+          this.socket = null;
           this.setState("disconnected");
           this.clearPending(new Error("Socket closed"));
           if (this.reconnectEnabled) {
@@ -495,6 +521,21 @@ export class GatewayClient {
             (helloOk) => {
               handshakeComplete = true;
               clearTimeout(timeout);
+              if (generation !== this.generation) {
+                // disconnect() ran while this handshake was in flight.
+                closeDetached(ws);
+                reject(new Error("Disconnected"));
+                return;
+              }
+              const previous = this.socket;
+              this.socket = ws;
+              this.activeConnectUrl = targetUrl;
+              if (previous && previous !== ws) {
+                // Primary-retry won: retire the fallback socket so events are
+                // not delivered twice. Its in-flight calls cannot complete.
+                closeDetached(previous);
+                this.clearPending(new Error("Socket replaced"));
+              }
               this._helloOk = helloOk;
               if (helloOk.policy) {
                 this._policy = {
@@ -511,12 +552,7 @@ export class GatewayClient {
               this.schedulePrimaryRetry();
               resolve(helloOk);
             },
-            (err) => {
-              handshakeComplete = true;
-              clearTimeout(timeout);
-              ws.close();
-              reject(err);
-            },
+            fail,
           );
         } else {
           // Steady state
@@ -541,10 +577,6 @@ export class GatewayClient {
       // use `ts` as signedAt; older servers omit it (fall back to the local clock).
       const challengeTs =
         typeof frame.payload?.ts === "number" ? frame.payload.ts : undefined;
-      if (!verifyGatewayNonce(nonce, this.options.url)) {
-        onError(new Error("Gateway nonce verification failed"));
-        return;
-      }
       const connectParams = buildConnectParams(
         this.options,
         nonce,
@@ -690,6 +722,9 @@ export class GatewayClient {
           this.reconnectDelayMs * 2,
           this.options.maxReconnectDelayMs,
         );
+        // A failed attempt has no open socket whose close would reschedule,
+        // so keep the backoff chain going here (bounded by max attempts).
+        if (this.reconnectEnabled) this.scheduleReconnect();
       });
     }, delay);
   }
@@ -722,14 +757,11 @@ export class GatewayClient {
         this.options.url &&
         this.activeConnectUrl === this.options.fallbackUrl
       ) {
-        const primaryUrl = this.options.url;
-        this.openSocket(primaryUrl)
-          .then(() => {
-            this.activeConnectUrl = primaryUrl;
-          })
-          .catch(() => {
-            // Primary still unreachable — stay on fallback
-          });
+        // On success, onSuccess swaps the socket and sets activeConnectUrl
+        // (before schedulePrimaryRetry, so the interval is not re-armed).
+        this.openSocket(this.options.url).catch(() => {
+          // Primary still unreachable: stay on fallback
+        });
       }
     }, GatewayClient.PRIMARY_RETRY_INTERVAL_MS);
   }

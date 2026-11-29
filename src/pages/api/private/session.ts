@@ -8,26 +8,23 @@ import {
   isValidPrivateToken,
   readBearerToken,
   recordAuthFailure,
+  resolveClientIp,
   setPrivateViewSession,
 } from '../../../lib/auth/access';
 
-function getClientIp(request: Request): string {
-  // Only trust X-Forwarded-For when explicitly configured — prevents IP spoofing
-  // to bypass per-IP rate limiting when deployed without a trusted proxy.
-  if (process.env.CLAWSPRAWL_TRUST_PROXY === '1' || process.env.CLAWSPRAWL_TRUST_PROXY === 'true') {
-    return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? request.headers.get('x-real-ip')
-      ?? 'unknown';
+/** Socket peer address; Astro throws when the adapter cannot provide it. */
+function readClientAddress(context: { clientAddress?: string }): string | undefined {
+  try {
+    return context.clientAddress;
+  } catch {
+    return undefined;
   }
-  // Without a trusted proxy, use x-real-ip if present (set by some proxies),
-  // otherwise fall back to 'unknown' since we can't safely read the socket peer
-  // address from the Astro Request.
-  return request.headers.get('x-real-ip') ?? 'unknown';
 }
 
 /** Create a private-view session from a validated ClawSprawl bearer token. */
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const clientIp = getClientIp(request);
+export const POST: APIRoute = async (context) => {
+  const { request, cookies } = context;
+  const clientIp = resolveClientIp(request, readClientAddress(context));
   if (!checkAuthRateLimit(clientIp)) {
     return new Response(JSON.stringify({ ok: false, error: 'rate-limited' }), {
       status: 429,

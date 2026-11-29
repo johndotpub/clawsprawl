@@ -333,10 +333,10 @@ export function summarizeProviderHealth(
 }
 
 /**
- * Return the first (latest) run for each unique job ID or name.
- * Assumes `runs` is pre-sorted newest-first — the first match per key wins.
+ * Return the newest run (highest `ts`) for each unique job ID or name.
+ * Order-independent: the gateway does not guarantee newest-first.
  *
- * @param runs - Pre-sorted array of cron run entries (newest first).
+ * @param runs - Cron run entries in any order.
  * @returns Map from job key to the latest cron run entry.
  */
 export function latestCronRunsByJob(
@@ -349,9 +349,11 @@ export function latestCronRunsByJob(
       run.jobId,
       asString(run.name, asString(run.jobName, "")),
     );
-    if (key && !map.has(key)) {
-      map.set(key, run);
-    }
+    if (!key) continue;
+    // Keep the newest run by `ts`: the gateway does not guarantee ordering.
+    // Ties keep the first seen, preserving input order.
+    const current = map.get(key);
+    if (!current || (run.ts ?? 0) > (current.ts ?? 0)) map.set(key, run);
   }
 
   return map;
