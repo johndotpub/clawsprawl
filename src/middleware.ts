@@ -1,12 +1,10 @@
 import { defineMiddleware } from 'astro:middleware';
-import { createPrivateAuthRequiredResponse, isPrivateRouteAllowed } from './lib/auth/access';
+import { createPrivateAuthRequiredResponse, isPrivateRouteAllowed, requiresPrivateSession } from './lib/auth/access';
 import { randomUUID } from 'node:crypto';
 
 export const onRequest = defineMiddleware(async (context, next) => {
-  if (context.url.pathname.startsWith('/api/private/')) {
-    if (!isPrivateRouteAllowed(context.cookies)) {
-      return createPrivateAuthRequiredResponse();
-    }
+  if (requiresPrivateSession(context.url.pathname) && !isPrivateRouteAllowed(context.cookies)) {
+    return createPrivateAuthRequiredResponse();
   }
 
   const response = await next();
