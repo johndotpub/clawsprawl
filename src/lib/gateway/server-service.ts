@@ -135,6 +135,8 @@ export const SERVICE_CONFIG = {
   REFRESH_INTERVAL_MS: 120_000,
   /** Debounce window for event-driven cache invalidation (ms). */
   EVENT_INVALIDATION_DEBOUNCE_MS: 500,
+  /** Retry delay after a retryable initial-connect failure without `retryAfterMs`. */
+  INIT_RETRY_DELAY_MS: 5_000,
   /** Maximum events retained in the server-side ring buffer. */
   MAX_EVENTS: 500,
   /** Default gateway WebSocket URL. */
@@ -226,6 +228,8 @@ export class GatewayServerService {
   private client: GatewayClient;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private invalidationTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Pending retry after a retryable initial-connect failure. */
+  private initRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private refreshInFlight = false;
   /** A refresh was requested while one was in flight; run once more after. */
   private refreshPending = false;
@@ -460,7 +464,26 @@ export class GatewayServerService {
       console.warn("[clawsprawl:server] gateway bootstrap failed:", err);
       this.cache.connectionState = "error";
       this.initialized = false;
+      this.scheduleInitRetry(err);
     }
+  }
+
+  /**
+   * A retryable failure on the FIRST connect (e.g. UNAVAILABLE
+   * `startup-sidecars` while the gateway boots) gets one scheduled retry,
+   * honoring `retryAfterMs`. Without it the service waited for the next HTTP
+   * request to try again, so an unwatched dashboard never recovered. The
+   * client's own reconnect loop only starts after a first successful connect.
+   */
+  private scheduleInitRetry(err: unknown): void {
+    const { retryable, retryAfterMs } = (err ?? {}) as { retryable?: unknown; retryAfterMs?: unknown };
+    if (retryable !== true || this.initRetryTimer) return;
+    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : SERVICE_CONFIG.INIT_RETRY_DELAY_MS;
+    this.initRetryTimer = setTimeout(() => {
+      this.initRetryTimer = null;
+      void this.initialize();
+    }, delay);
+    this.initRetryTimer.unref?.();
   }
 
   /**
@@ -783,6 +806,10 @@ export class GatewayServerService {
 
   /** Tear down all connections, timers, and listeners. Call on server shutdown. */
   destroy(): void {
+    if (this.initRetryTimer) {
+      clearTimeout(this.initRetryTimer);
+      this.initRetryTimer = null;
+    }
     if (this.refreshTimer) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = null;

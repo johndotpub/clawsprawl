@@ -208,6 +208,14 @@ describe('dashboard adapters', () => {
     ]);
     expect(rows).toHaveLength(3);
     expect(rows.find((r) => r.deviceId === "laptop")?.connectionId).toBe("c2");
+
+    // Per-connection activity beats the row timestamp when present.
+    const byActivity = normalizePresence([
+      { ts: 500, deviceId: "phone", connectionId: "idle-tab", connectionLastActivityAt: 100 },
+      { ts: 400, deviceId: "phone", connectionId: "active-tab", connectionLastActivityAt: 900 },
+    ]);
+    expect(byActivity[0]?.connectionId).toBe("active-tab");
+    expect(byActivity[0]?.connectionLastActivityAt).toBe(900);
   });
 
   // --- latestCronRunsByJob ---

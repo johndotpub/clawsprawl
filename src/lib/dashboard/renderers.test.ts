@@ -78,7 +78,7 @@ describe("dashboard renderers", () => {
     expect(eventBucket("plugins.changed")).toBe("config");
     expect(eventBucket("agent.identity.changed")).toBe("config");
     expect(eventBucket("gateway.suspension")).toBe("shutdown");
-    expect(eventBucket("socket.drain")).toBe("shutdown");
+    expect(eventBucket("socket.drain")).toBe("session");
     expect(eventBucket("sessions.processes.changed")).toBe("session");
     expect(eventBucket("progressCard.changed")).toBe("session");
     expect(eventBucket("board.card.moved")).toBe("session");
