@@ -6,7 +6,6 @@
  */
 
 export {
- connectionClass,
  escapeHtml,
  eventBucket,
  formatAge,
@@ -15,31 +14,21 @@ export {
 } from "./renderers/shared";
 
 export {
- renderAgentRows,
  renderAuditTimelineRows,
  renderChannelsStatusRows,
- renderConfigRows,
- renderConfigSchemaRows,
  renderCronRows,
  renderCronSchedulerRows,
  renderEventRows,
- renderFileTrackingRows,
  renderHealthRows,
  renderMemoryStatusRows,
  renderModelRows,
  renderNodeFleetRows,
- renderPermissionActivityRows,
  renderPresenceRows,
- renderProgressCardRows,
- renderProviderRows,
- renderSessionDetailRows,
  renderSessionRows,
  renderSkillsRows,
  renderSkillProposalRows,
  renderStatusRows,
- renderStabilityRows,
  renderToolCatalogRows,
- renderToolExecutionRows,
  renderUsageCostRows,
  renderUsageTimeseriesRows,
 } from "./renderers/panels";

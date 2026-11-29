@@ -321,23 +321,11 @@ describe('dashboard store', () => {
 
   // --- Coverage: Batch 4 setters ---
 
-  it('sets and retrieves config data', () => {
-    const store = new DashboardStore();
-    expect(store.getSnapshot().configData).toBeNull();
 
-    store.setConfigData({ port: 18789, debug: false });
-
-    const state = store.getSnapshot();
-    expect(state.configData).not.toBeNull();
-    expect(state.configData?.port).toBe(18789);
-    expect(state.configData?.debug).toBe(false);
-  });
 
   it('applies snapshot in a single update and clears nullable sections', () => {
     const store = new DashboardStore();
-    store.setConfigData({ mode: 'full' });
-    store.setFileStatus([{ path: 'src/main.ts', status: 'modified' }]);
-    store.setSessionDetails([{ key: 's1', agentId: 'ceo', status: 'running' }]);
+    store.setMemoryStatus({ ok: true } as never);
 
     let calls = 0;
     store.subscribe(() => { calls += 1; });
@@ -347,9 +335,7 @@ describe('dashboard store', () => {
       connectionState: 'connected',
       agents: [{ id: 'ceo' }],
       sessions: [{ key: 'agent:ceo:main' }],
-      configData: null,
-      fileStatus: null,
-      sessionDetails: null,
+      memoryStatus: null,
     });
 
     const state = store.getSnapshot();
@@ -357,70 +343,14 @@ describe('dashboard store', () => {
     expect(state.connectionState).toBe('connected');
     expect(state.agents).toHaveLength(1);
     expect(state.sessions).toHaveLength(1);
-    expect(state.configData).toBeNull();
-    expect(state.fileStatus).toBeNull();
-    expect(state.sessionDetails).toBeNull();
+    expect(state.memoryStatus).toBeNull();
   });
 
-  // --- Coverage: setFileStatus ---
 
-  it('sets and retrieves file status data', () => {
-    const store = new DashboardStore();
-    expect(store.getSnapshot().fileStatus).toBeNull();
-
-    store.setFileStatus([
-      { path: 'src/index.ts', status: 'modified', language: 'typescript' },
-      { path: 'README.md', status: 'added' },
-    ]);
-
-    const state = store.getSnapshot();
-    expect(state.fileStatus).toHaveLength(2);
-    expect(state.fileStatus?.[0]?.path).toBe('src/index.ts');
-    expect(state.fileStatus?.[0]?.status).toBe('modified');
-    expect(state.fileStatus?.[1]?.path).toBe('README.md');
-    expect(state.lastUpdatedAt).toBeTruthy();
-  });
-
-  it('notifies subscribers when file status changes', () => {
-    const store = new DashboardStore();
-    let lastState = store.getSnapshot();
-    store.subscribe((state) => { lastState = state; });
-
-    store.setFileStatus([{ path: 'test.ts', status: 'deleted' }]);
-    expect(lastState.fileStatus).toHaveLength(1);
-    expect(lastState.fileStatus?.[0]?.status).toBe('deleted');
-  });
 
   // --- Coverage: Batch 6 setters ---
 
-  it('sets and retrieves session details data', () => {
-    const store = new DashboardStore();
-    expect(store.getSnapshot().sessionDetails).toBeNull();
 
-    store.setSessionDetails([
-      { key: 'agent:ceo:main', agentId: 'ceo', status: 'running', displayName: 'CEO Main', messageCount: 42 },
-      { key: 'agent:ops:deploy', agentId: 'ops', status: 'idle' },
-    ]);
-
-    const state = store.getSnapshot();
-    expect(state.sessionDetails).toHaveLength(2);
-    expect(state.sessionDetails?.[0]?.key).toBe('agent:ceo:main');
-    expect(state.sessionDetails?.[0]?.agentId).toBe('ceo');
-    expect(state.sessionDetails?.[0]?.status).toBe('running');
-    expect(state.sessionDetails?.[0]?.messageCount).toBe(42);
-    expect(state.sessionDetails?.[1]?.status).toBe('idle');
-    expect(state.lastUpdatedAt).toBeTruthy();
-  });
-
-  it('notifies subscribers when session details change', () => {
-    const store = new DashboardStore();
-    let lastState = store.getSnapshot();
-    store.subscribe((state) => { lastState = state; });
-
-    store.setSessionDetails([{ key: 's1', agentId: 'ceo', status: 'running' }]);
-    expect(lastState.sessionDetails).toHaveLength(1);
-    expect(lastState.sessionDetails?.[0]?.key).toBe('s1');
-  });
 
   // --- Ring buffer overflow with pushEvent ---
 

@@ -6,30 +6,24 @@ import {
   countSessionsByAgent,
   extractChannelHealth,
   extractCronRunError,
-  extractDefaultAgentId,
-  extractSessionCount,
   formatEventPreview,
   formatTokenCount,
   latestCronRunsByJob,
   normalizeAgents,
   normalizeChannelsStatus,
-  normalizeConfigData,
   normalizeCronJobs,
   normalizeCronRuns,
   normalizeCronScheduler,
-  normalizeFileStatus,
   normalizeHealth,
   normalizeMemoryStatus,
   normalizeModels,
   normalizePresence,
-  normalizeSessionDetails,
   normalizeSessions,
   normalizeSkillsStatus,
   normalizeStatus,
   normalizeToolsCatalog,
   normalizeUsageCost,
   normalizeUsageStatus,
-  summarizeProviderHealth,
 } from './adapters';
 
 describe('dashboard adapters', () => {
@@ -79,11 +73,6 @@ describe('dashboard adapters', () => {
 
   // --- extractDefaultAgentId ---
 
-  it('extracts defaultId from agents.list response', () => {
-    expect(extractDefaultAgentId({ defaultId: 'ceo', agents: [] })).toBe('ceo');
-    expect(extractDefaultAgentId({ agents: [] })).toBeUndefined();
-    expect(extractDefaultAgentId([])).toBeUndefined();
-  });
 
   // --- normalizeSessions ---
 
@@ -132,11 +121,6 @@ describe('dashboard adapters', () => {
 
   // --- extractSessionCount ---
 
-  it('extracts session count from wrapped response', () => {
-    expect(extractSessionCount({ count: 98, sessions: [] })).toBe(98);
-    expect(extractSessionCount([])).toBe(0);
-    expect(extractSessionCount({ sessions: [] })).toBe(0);
-  });
 
   // --- normalizeCronJobs / normalizeCronRuns ---
 
@@ -213,22 +197,7 @@ describe('dashboard adapters', () => {
 
   // --- summarizeProviderHealth ---
 
-  it('summarizes provider health purely from live model data', () => {
-    const models = normalizeModels([{ id: 'ollama-cloud/qwen3.5:cloud' }, { id: 'openai/gpt-5.3-codex' }]);
-    const summary = summarizeProviderHealth(models);
 
-    const byProvider = new Map(summary.map((entry) => [entry.provider, entry]));
-    expect(byProvider.get('ollama-cloud')?.status).toBe('healthy');
-    expect(byProvider.get('openai')?.status).toBe('healthy');
-    expect(byProvider.size).toBe(2);
-    // No phantom degraded entries for absent providers
-    expect(byProvider.has('ollama-5090')).toBe(false);
-  });
-
-  it('returns empty array when no models are loaded', () => {
-    const summary = summarizeProviderHealth([]);
-    expect(summary).toHaveLength(0);
-  });
 
   it("normalizePresence collapses per-connection rows to one per device", () => {
     const rows = normalizePresence([
@@ -717,151 +686,21 @@ describe('dashboard adapters', () => {
 
   // --- normalizeConfigData ---
 
-  it('normalizes config data from object', () => {
-    const result = normalizeConfigData({ port: 18789, debug: false, agents: ['ceo', 'ops'] });
-    expect(result.port).toBe(18789);
-    expect(result.debug).toBe(false);
-    expect(result.agents).toEqual(['ceo', 'ops']);
-  });
 
-  it('normalizes config data from null input', () => {
-    const result = normalizeConfigData(null);
-    expect(result).toEqual({});
-  });
 
   // --- normalizeFileStatus ---
 
-  it('normalizes file/status from bare array', () => {
-    const result = normalizeFileStatus([
-      { path: 'src/index.ts', status: 'modified', language: 'typescript', sizeBytes: 1024, modifiedAt: 1712345678000 },
-      { path: 'README.md', status: 'added' },
-    ]);
 
-    expect(result).toHaveLength(2);
-    expect(result[0]?.path).toBe('src/index.ts');
-    expect(result[0]?.status).toBe('modified');
-    expect(result[0]?.language).toBe('typescript');
-    expect(result[0]?.sizeBytes).toBe(1024);
-    expect(result[0]?.modifiedAt).toBe(1712345678000);
-    expect(result[1]?.path).toBe('README.md');
-    expect(result[1]?.status).toBe('added');
-    expect(result[1]?.language).toBeUndefined();
-  });
 
-  it('normalizes file/status from wrapped response { files: [...] }', () => {
-    const result = normalizeFileStatus({
-      files: [
-        { path: 'package.json', status: 'modified' },
-      ],
-    });
 
-    expect(result).toHaveLength(1);
-    expect(result[0]?.path).toBe('package.json');
-  });
-
-  it('normalizes file/status from empty/null input', () => {
-    expect(normalizeFileStatus(null)).toEqual([]);
-    expect(normalizeFileStatus([])).toEqual([]);
-    expect(normalizeFileStatus(undefined)).toEqual([]);
-  });
-
-  it('provides fallback values for missing file status fields', () => {
-    const result = normalizeFileStatus([{}]);
-    expect(result).toHaveLength(1);
-    expect(result[0]?.path).toBe('unknown');
-    expect(result[0]?.status).toBe('unknown');
-  });
 
   // --- normalizeSessionDetails ---
 
-  it('normalizes session details from bare array', () => {
-    const result = normalizeSessionDetails([
-      { key: 'agent:ceo:main', agentId: 'ceo', status: 'running', displayName: 'CEO Main', messageCount: 42, tokenCount: 1200 },
-      { key: 'agent:ops:deploy', agentId: 'ops', status: 'idle' },
-    ]);
 
-    expect(result).toHaveLength(2);
-    expect(result[0]?.key).toBe('agent:ceo:main');
-    expect(result[0]?.agentId).toBe('ceo');
-    expect(result[0]?.status).toBe('running');
-    expect(result[0]?.displayName).toBe('CEO Main');
-    expect(result[0]?.messageCount).toBe(42);
-    expect(result[0]?.tokenCount).toBe(1200);
-    expect(result[1]?.key).toBe('agent:ops:deploy');
-    expect(result[1]?.status).toBe('idle');
-  });
 
-  it('normalizes session details from name-keyed map', () => {
-    const result = normalizeSessionDetails({
-      'agent:ceo:main': { agentId: 'ceo', status: 'running', displayName: 'CEO Main', kind: 'persistent', channel: 'discord' },
-      'agent:ops:scratch': { agentId: 'ops', status: 'idle', kind: 'ephemeral' },
-    });
 
-    expect(result).toHaveLength(2);
-    expect(result[0]?.key).toBe('agent:ceo:main');
-    expect(result[0]?.agentId).toBe('ceo');
-    expect(result[0]?.kind).toBe('persistent');
-    expect(result[0]?.channel).toBe('discord');
-    expect(result[1]?.key).toBe('agent:ops:scratch');
-    expect(result[1]?.kind).toBe('ephemeral');
-  });
 
-  it('normalizes session details from sessions.list envelope', () => {
-    const result = normalizeSessionDetails({
-      ts: 1712345678000,
-      path: '/state/sessions',
-      count: 2,
-      sessions: [
-        { key: 'agent:ceo:main', agentId: 'ceo', status: 'running', displayName: 'CEO Main', channel: 'discord' },
-        { key: 'agent:ops:deploy', status: 'idle', kind: 'ephemeral' },
-      ],
-    });
 
-    expect(result).toHaveLength(2);
-    expect(result[0]?.key).toBe('agent:ceo:main');
-    expect(result[0]?.agentId).toBe('ceo');
-    expect(result[0]?.status).toBe('running');
-    expect(result[0]?.channel).toBe('discord');
-    expect(result[1]?.key).toBe('agent:ops:deploy');
-    expect(result[1]?.agentId).toBe('ops');
-    expect(result[1]?.status).toBe('idle');
-  });
 
-  it('derives agentId from session key when not explicitly provided', () => {
-    const result = normalizeSessionDetails([
-      { key: 'agent:finance:main' },
-      { key: 'agent:hr:scratch', agentId: 'hr-override' },
-      { key: 'some-other-key' },
-    ]);
-
-    expect(result[0]?.agentId).toBe('finance');
-    expect(result[1]?.agentId).toBe('hr-override');
-    expect(result[2]?.agentId).toBe('');
-  });
-
-  it('normalizes session details from null/empty input', () => {
-    expect(normalizeSessionDetails(null)).toEqual([]);
-    expect(normalizeSessionDetails([])).toEqual([]);
-    expect(normalizeSessionDetails(undefined)).toEqual([]);
-  });
-
-  it('provides fallback values for missing session detail fields', () => {
-    const result = normalizeSessionDetails([{}]);
-    expect(result).toHaveLength(1);
-    expect(result[0]?.key).toBe('unknown');
-    expect(result[0]?.agentId).toBe('');
-    expect(result[0]?.status).toBe('unknown');
-    expect(result[0]?.displayName).toBeUndefined();
-    expect(result[0]?.messageCount).toBeUndefined();
-  });
-
-  it('normalizes session details with lastActivityAt and createdAt', () => {
-    const result = normalizeSessionDetails([
-      { key: 's1', agentId: 'ceo', status: 'running', lastActivityAt: 1712345678000, createdAt: 1712340000000 },
-    ]);
-
-    expect(result[0]?.lastActivityAt).toBe(1712345678000);
-    expect(result[0]?.createdAt).toBe(1712340000000);
-  });
 
 });

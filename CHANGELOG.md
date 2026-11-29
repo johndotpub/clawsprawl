@@ -19,6 +19,43 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 - CI: `github/codeql-action` and `docker/login-action` to their latest SHA-pinned v4 releases.
 - Retired seven Dependabot PRs (#135, #136, #138, #139, #141, #142, #143) in a single merge. The npm ones all rewrote `package-lock.json` and would have conflicted with each other one by one.
 
+### Changed: Layout and visibility redesign
+
+Planned from two independent design reviews (UX/information architecture, and visual/accessibility), with the owner's decisions on public data, structure and dead modules.
+
+**Public view is now a status page**
+- `/api/public/dashboard.json` serializes connection metadata plus a server-computed `FleetSummary`, and **nothing else**, so it is an allowlist by construction.
+- It shows overall status, agents (name, emoji, busy/idle, last active, session count), channels up/down, cron health with the next run, 7-day token totals (no cost) and tool/skill counts.
+- It no longer exposes model names (they revealed GPU inventory), runtime version, gateway port, tool and skill names, channel account IDs, the token-location channel summary, or reconnect counters.
+- A leak test seeds 19 private values and asserts none of them reaches the public JSON.
+
+**Layout**
+- A compact sticky header holds the fleet KPIs (status, agents/busy, channels, jobs, freshness), the theme selector and operator login, plus section navigation. It replaces the hero, the connection card and the full-width "Private Operations" card with its 15 "Locked" previews.
+- The page is split into seven sections (Overview, Agents & Sessions, Schedules, Models & Usage, Capabilities, Infrastructure, Activity) on a dense 12-column grid that becomes three columns on wide screens. Operator-only sections are absent from the public view, and a single notice says what unlocking adds.
+- Panels render the summary publicly and compose the detailed renderers for operators: one renderer per panel.
+
+**Removed** (dead, never finished, or duplicated)
+- **Deleted:** File Changes (wrong RPC, always empty), Config Schema, Configuration (always "empty"), Gateway Stability (raw heartbeat list), Agent Progress (every card read `0/0`), Model Providers (hard-coded "healthy"), Permission Activity and Tool Executions (both duplicated Activity feed filters), and the Retry button (the page recovers on its own).
+- **Merged:**
+  - Channel Health + Channel Accounts → **Channels**
+  - Cron Health + Scheduler → **Scheduled Jobs**
+  - Sessions + Session Details → **Sessions**
+  - Usage Timeseries → **Token Usage**
+- **Gated:** private panels whose method the gateway does not advertise (Nodes, Audit Trail, Skill Proposals) are hidden instead of showing a permanent empty state.
+
+**Visual system and accessibility**
+- **Themes:** every theme tint is now derived from the `--color-terminal-*` tokens with `color-mix()`. Sprawl's RGB values had been hard-coded into cards, pills and buttons, so the other five themes only partly applied.
+- **Contrast:** muted and error tokens were raised in cyberpunk, midnight, ember, mono and slate. Every text token now reaches **≥ 4.5:1** (WCAG AA) on the background, the surface and inside pills.
+- **Typography:** sans for headings, mono for data, tabular numbers, no emoji in panel titles, and status pills that pair a shape glyph (● ▲ ■ ○) with the word, so status never relies on color alone.
+- **Screen readers:** a single polite live region announces the fleet state. Previously ~30 live regions plus one per pill re-announced on every refresh.
+- **Keyboard and contrast preferences:** visible `:focus-visible` ring, a scrollable feed that can be focused, scanlines at 12% and hidden under `prefers-contrast: more`, and all motion off under `prefers-reduced-motion`.
+
+**Code**
+- `server-service.ts` `refreshData` is table-driven (`READ_RPCS`): 1,034 → 840 lines.
+- `bootstrap.ts` derives its elements from the registry: 780 → 378 lines.
+- Profile fields `heroTag`, `statGateway` and `statAccess` are deprecated and optional, so existing local profiles still compile.
+- Docs screenshots were regenerated from sample data with the dev toolbar hidden.
+
 ### Changed: OpenClaw 2026.9.5 → 2026.11.12 catch-up
 
 Twenty-six upstream releases reviewed; the wire protocol is still v4 and every hello-ok change is additive, so the connection never broke. Full delta: `docs/research/oc-releases-since-2026.9.4.md`; adoption table: `docs/openclaw-migration-plan.md` §6a.

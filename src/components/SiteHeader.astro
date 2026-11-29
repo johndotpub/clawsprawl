@@ -1,0 +1,70 @@
+---
+/**
+ * Sticky site header: brand, live fleet KPIs (hydrated by bootstrap.ts),
+ * theme selector, operator lock/unlock, and section navigation.
+ * Replaces the old hero + connection card + "Private Operations" card.
+ */
+import ThemeSwitcher from './ThemeSwitcher.astro';
+import { listThemes, resolveTheme } from '../config/themes';
+import { visibleSections } from '../lib/dashboard/panel-config';
+
+interface Props {
+  title: string;
+  tagline: string;
+  privateViewEnabled: boolean;
+  privateConfigured: boolean;
+  insecureModeEnabled: boolean;
+}
+
+const { title, tagline, privateViewEnabled, privateConfigured, insecureModeEnabled } = Astro.props;
+const theme = resolveTheme(import.meta.env.PUBLIC_CLAWSPRAWL_THEME);
+---
+
+<header class="site-header">
+  <div class="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 sm:px-6 lg:px-8">
+    <div class="min-w-0">
+      <p class="font-sans text-base font-semibold text-terminal-text">
+        <span class="text-terminal-green">ClawSprawl</span> <span class="text-terminal-muted">/</span> {title}
+      </p>
+      <p class="hidden truncate text-xs text-terminal-muted md:block">{tagline}</p>
+    </div>
+
+    <dl class="kpi-strip" aria-label="Fleet summary">
+      <div><dt class="sr-only">Status</dt><dd><span id="fleet-status" class="status-badge status-muted">unknown</span></dd></div>
+      <div><dt class="sr-only">Agents</dt><dd id="kpi-agents">-</dd></div>
+      <div><dt class="sr-only">Channels</dt><dd id="kpi-channels">-</dd></div>
+      <div><dt class="sr-only">Schedules</dt><dd id="kpi-cron">-</dd></div>
+      <div><dt class="sr-only">Freshness</dt><dd id="kpi-updated" class="text-terminal-muted">-</dd></div>
+    </dl>
+
+    <div class="ml-auto flex items-center gap-2">
+      <ThemeSwitcher themes={listThemes()} activeId={theme.id} />
+      {
+        insecureModeEnabled ? (
+          <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: operator view is unauthenticated">insecure mode</span>
+        ) : privateViewEnabled ? (
+          <button id="private-view-lock" class="terminal-button" type="button">Lock</button>
+        ) : privateConfigured ? (
+          <details class="operator-login">
+            <summary class="terminal-button">Operator login</summary>
+            <form id="private-view-form" class="operator-login-panel">
+              <label for="private-view-token" class="text-xs text-terminal-muted">Bearer token</label>
+              <input id="private-view-token" name="token" type="password" autocomplete="off" class="terminal-input" />
+              <button class="terminal-button" type="submit">Unlock</button>
+              <p id="private-view-feedback" class="text-xs text-terminal-error" role="alert"></p>
+            </form>
+          </details>
+        ) : null
+      }
+    </div>
+  </div>
+
+  <nav aria-label="Sections" class="section-nav">
+    <ul class="mx-auto flex max-w-[1440px] gap-1 overflow-x-auto px-4 sm:px-6 lg:px-8">
+      {visibleSections(privateViewEnabled).map((section) => (
+        <li><a href={`#section-${section.id}`}>{section.title}</a></li>
+      ))}
+    </ul>
+  </nav>
+  <p id="gateway-message" class="sr-only" aria-live="polite">Waiting for gateway data.</p>
+</header>

@@ -1,23 +1,17 @@
 import type {
   AgentSummary,
   ChannelsStatusResponse,
-  ConfigResponse,
   CronJobSummary,
   CronRunEntry,
   CronSchedulerStatus,
-  FileStatusEntry,
   GatewayStatus,
   HealthResponse,
   MemoryStatusResponse,
   ModelInfo,
   PresenceEntry,
-  ProgressCard,
   AuditTimelineEntry,
-  ConfigSchemaEntry,
   NodeFleetEntry,
-  SessionDetailEntry,
   SkillProposalEntry,
-  StabilityEntry,
   UsageTimeseriesEntry,
   SessionSummary,
   SkillsStatusResponse,
@@ -26,13 +20,6 @@ import type {
   UsageStatusResponse,
 } from "../gateway/types";
 
-/** Per-provider health summary derived from live model data. */
-export interface ProviderHealthSummary {
-  provider: string;
-  modelCount: number;
-  /** Always `'healthy'` — models.list provides no error/degraded signals. */
-  status: "healthy";
-}
 
 /** Coerce `value` to an array, returning an empty array if it is not one. */
 function asArray(value: unknown): unknown[] {
@@ -147,17 +134,6 @@ export function normalizeAgents(payload: unknown): AgentSummary[] {
 }
 
 /**
- * Extract defaultId from agents.list response. @internal
- *
- * @param payload - Raw gateway response containing agent metadata.
- * @returns The default agent ID string, or `undefined` if absent.
- */
-export function extractDefaultAgentId(payload: unknown): string | undefined {
-  const record = asRecord(payload);
-  return typeof record.defaultId === "string" ? record.defaultId : undefined;
-}
-
-/**
  * Normalize sessions.list response.
  *
  * The native gateway returns `{ ts, path, count, defaults, sessions: [...] }`.
@@ -188,17 +164,6 @@ export function normalizeSessions(payload: unknown): SessionSummary[] {
         : {}),
     };
   });
-}
-
-/**
- * Extract session count from sessions.list response. @internal
- *
- * @param payload - Raw gateway response containing session metadata.
- * @returns The session count, or `0` if absent.
- */
-export function extractSessionCount(payload: unknown): number {
-  const record = asRecord(payload);
-  return typeof record.count === "number" ? record.count : 0;
 }
 
 /**
@@ -305,31 +270,6 @@ export function formatEventPreview(event: unknown): string {
   return `${name}: ${payloadText}`;
 }
 
-/**
- * Derive provider health purely from live model data.
- * No expectedProviders — only providers that actually responded to models.list appear.
- *
- * @param models - Array of model info objects from the gateway.
- * @returns Sorted array of per-provider health summaries.
- */
-export function summarizeProviderHealth(
-  models: ModelInfo[],
-): ProviderHealthSummary[] {
-  const counts = new Map<string, number>();
-
-  for (const model of models) {
-    const provider = asString(model.provider, "unknown");
-    counts.set(provider, (counts.get(provider) ?? 0) + 1);
-  }
-
-  return Array.from(counts.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([provider, modelCount]) => ({
-      provider,
-      modelCount,
-      status: "healthy" as const,
-    }));
-}
 
 /**
  * Return the newest run (highest `ts`) for each unique job ID or name.
@@ -518,6 +458,8 @@ export interface ChannelHealthSummary {
   label: string;
   configured: boolean;
   running: boolean;
+  /** The gateway ran a probe for this channel (`probe` object present). */
+  probed: boolean;
   probeOk: boolean;
   probeMs: number | null;
   botUsername: string | null;
@@ -549,6 +491,7 @@ export function extractChannelHealth(
       label: labels[channel] ?? channel,
       configured: data.configured === true,
       running: data.running === true,
+      probed: typeof data.probe === "object" && data.probe !== null,
       probeOk: probe.ok === true,
       probeMs: asNumberOrNull(probe.elapsedMs),
       botUsername: asStringOrNull(bot.username),
@@ -879,68 +822,6 @@ export function formatTokenCount(tokens: number, trimZero = false): string {
 // ---------------------------------------------------------------------------
 
 /** Valid progress-card step statuses (unknown raw statuses default to `pending`). */
-const PROGRESS_CARD_STATUSES = new Set(["pending", "in_progress", "completed"]);
-
-/**
- * Build an optional spread object `{ [key]: value }` when `value` is a non-empty
- * string. Returns `{}` otherwise, so it vanishes in a spread. Unlike
- * {@link optionalString}, empty strings are treated as absent (gateway omits
- * empty fields rather than sending `""`).
- */
-function optionalNonEmptyString<K extends string>(
-  key: K,
-  value: unknown,
-): { [P in K]?: string } {
-  return typeof value === "string" && value.length > 0
-    ? ({ [key]: value } as { [P in K]?: string })
-    : ({} as { [P in K]?: string });
-}
-
-/**
- * Normalize a `progressCard.get` RPC response into a {@link ProgressCard}.
- *
- * Tolerant by design — the gateway publishes one card per session (≤ 50 steps,
- * one `in_progress` at a time) but payload shapes vary across gateway builds:
- * - `title` is read when present, `agentId`/`updatedAt` pass through when strings.
- * - `steps` must be an array; malformed entries (non-object, missing/non-string
- *   `step` name) are skipped; unrecognized `status` values default to `pending`.
- * - Empty or absent `steps` is tolerated (normalizes to an empty array).
- *
- * @param payload - Raw `progressCard.get` response payload.
- * @param fallbackSessionKey - Session key used when the payload omits `sessionKey`
- *   (the caller fetched per-key, so it knows the key).
- * @returns The normalized card, or `null` when the payload is not an object or
- *   has no usable session key.
- */
-export function normalizeProgressCard(
-  payload: unknown,
-  fallbackSessionKey = "",
-): ProgressCard | null {
-  const record = asRecord(payload);
-  const sessionKey = asString(record.sessionKey, fallbackSessionKey);
-  if (sessionKey.length === 0) return null;
-
-  const rawSteps = Array.isArray(record.steps) ? record.steps : [];
-  const steps = rawSteps.flatMap((entry) => {
-    if (typeof entry !== "object" || entry === null) return []; // skip malformed
-    const rec = entry as Record<string, unknown>;
-    const step = typeof rec.step === "string" ? rec.step : "";
-    if (step.length === 0) return []; // skip malformed
-    const status =
-      typeof rec.status === "string" && PROGRESS_CARD_STATUSES.has(rec.status)
-        ? (rec.status as ProgressCard["steps"][number]["status"])
-        : "pending";
-    return [{ step, status }];
-  });
-
-  return {
-    sessionKey,
-    ...optionalNonEmptyString("agentId", record.agentId),
-    ...optionalNonEmptyString("title", record.title),
-    steps,
-    ...optionalNonEmptyString("updatedAt", record.updatedAt),
-  };
-}
 
 // ---------------------------------------------------------------------------
 // RPC normalizers — Phase 3 read-only panels (gateway ≥ 2026.9)
@@ -1064,31 +945,6 @@ export function normalizeNodeFleet(payload: unknown): NodeFleetEntry[] {
   });
 }
 
-/**
- * Normalize a `diagnostics.stability` RPC response into {@link StabilityEntry}
- * rows.
- *
- * Tolerant by design — accepts a bare array or an object wrapping one under
- * `entries`/`lanes`/`events`. Per entry: `kind` falls back to `type`/`name`;
- * `summary` falls back to `message`. Returns `undefined` when the payload has
- * no parseable shape so the panel degrades to its empty state (never throws).
- */
-export function normalizeStability(
-  payload: unknown,
-): StabilityEntry[] | undefined {
-  const raw = tolerantList(payload, ["entries", "lanes", "events"]);
-  if (raw === null) return undefined; // unparseable shape → empty state
-  return raw.flatMap((entry, index) => {
-    if (typeof entry !== "object" || entry === null) return []; // skip malformed
-    const rec = entry as Record<string, unknown>;
-    const kind = asString(rec.kind, asString(rec.type, asString(rec.name, "")));
-    if (kind.length === 0) return []; // skip malformed — no kind to render
-    const ts = asString(rec.ts, asString(rec.at, `#${index}`));
-    const summary =
-      asString(rec.summary, asString(rec.message, "")) || undefined;
-    return [{ ts, kind, ...(summary ? { summary } : {}) }];
-  });
-}
 
 /**
  * Normalize an `audit.activity.list` RPC response into {@link AuditTimelineEntry}
@@ -1122,42 +978,6 @@ export function normalizeAuditTimeline(payload: unknown): AuditTimelineEntry[] {
   });
 }
 
-/**
- * Normalize a `config.schema` RPC response into a map of key →
- * {@link ConfigSchemaEntry}.
- *
- * Tolerant by design — the payload must be an object map; per value, only
- * string `type`/`description`/`path` fields and any `default` are kept.
- * Returns `undefined` for non-object payloads so the panel degrades to its
- * empty state (never throws).
- */
-export function normalizeConfigSchema(
-  payload: unknown,
-): Record<string, ConfigSchemaEntry> | undefined {
-  if (
-    typeof payload !== "object" ||
-    payload === null ||
-    Array.isArray(payload)
-  ) {
-    return undefined;
-  }
-  const result: Record<string, ConfigSchemaEntry> = {};
-  for (const [key, raw] of Object.entries(payload as Record<string, unknown>)) {
-    if (typeof raw !== "object" || raw === null) continue; // skip malformed
-    const rec = raw as Record<string, unknown>;
-    const type = asString(rec.type, "") || undefined;
-    const description = asString(rec.description, "") || undefined;
-    const path = asString(rec.path, "") || undefined;
-    const hasDefault = "default" in rec;
-    result[key] = {
-      ...(type ? { type } : {}),
-      ...(description ? { description } : {}),
-      ...(hasDefault ? { default: rec.default } : {}),
-      ...(path ? { path } : {}),
-    };
-  }
-  return result;
-}
 
 /** Valid skill-proposal statuses (unknown raw statuses default to `unknown`). */
 const SKILL_PROPOSAL_STATUSES = new Set(["pending", "approved", "rejected"]);
@@ -1201,139 +1021,6 @@ export function normalizeSkillProposals(
 // RPC normalizers — config panel
 // ---------------------------------------------------------------------------
 
-/**
- * Normalize `config.get` RPC response into a {@link ConfigResponse}.
- * The gateway returns a plain JSON object with its running configuration.
- *
- * @param payload - Raw gateway config response to normalize.
- * @returns Normalized config response object.
- */
-const CONFIG_SAFE_KEYS = new Set([
-  "model",
-  "temperature",
-  "maxTokens",
-  "provider",
-  "region",
-  "apiKey",
-  "baseUrl",
-  "topP",
-  "topK",
-  "frequencyPenalty",
-  "presencePenalty",
-  "stop",
-  "systemPrompt",
-  "responseFormat",
-  "seed",
-  "logprobs",
-  "tools",
-  "toolChoice",
-  "parallelToolCalls",
-  "port",
-  "debug",
-  "agents",
-  "host",
-  "version",
-  "uptime",
-  "pid",
-  "status",
-]);
 
-export function normalizeConfigData(payload: unknown): ConfigResponse {
-  const record = asRecord(payload);
-  const safe: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(record)) {
-    if (CONFIG_SAFE_KEYS.has(key)) safe[key] = value;
-  }
-  return safe as ConfigResponse;
-}
 
 // ---------------------------------------------------------------------------
-// RPC normalizers — file tracking panel
-// ---------------------------------------------------------------------------
-
-/**
- * Normalize `agents.files.list` RPC response into an array of {@link FileStatusEntry}.
- * The gateway returns either a bare array or `{ files: [...] }`.
- *
- * @param payload - Raw gateway file status response to normalize.
- * @returns Normalized array of file status entries.
- */
-export function normalizeFileStatus(payload: unknown): FileStatusEntry[] {
-  const source = Array.isArray(payload)
-    ? payload
-    : unwrapEnvelope(payload, "files");
-  return source.map((entry) => {
-    const rec = asRecord(entry);
-    return {
-      ...rec,
-      path: asString(rec.path, "unknown"),
-      status: asString(rec.status, "unknown"),
-      ...optionalString("language", rec.language),
-      ...optionalNumber("sizeBytes", rec.sizeBytes),
-      ...optionalNumber("modifiedAt", rec.modifiedAt),
-    };
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Session details — derived from sessions.list data
-// ---------------------------------------------------------------------------
-
-/**
- * Derive session detail entries from `sessions.list` RPC response.
- *
- * The gateway's `sessions.list` already returns per-session metadata that the
- * Session Details panel needs. This normalizer reshapes that data into
- * {@link SessionDetailEntry} objects — no separate RPC call is required.
- *
- * Accepts either a `sessions.list` envelope `{ sessions: [...] }`, a bare
- * array of sessions, or a name-keyed map `{ sessionKey: { ... } }`.
- *
- * @param payload - Raw gateway sessions.list response to normalize.
- * @returns Normalized array of session detail entries.
- */
-export function normalizeSessionDetails(
-  payload: unknown,
-): SessionDetailEntry[] {
-  if (Array.isArray(payload)) {
-    return payload.map((entry) => normalizeSingleSessionDetail("", entry));
-  }
-  const record = asRecord(payload);
-  // Unwrap sessions.list envelope: { sessions: [...] }
-  if (Array.isArray(record.sessions)) {
-    return (record.sessions as unknown[]).map((entry) =>
-      normalizeSingleSessionDetail("", entry),
-    );
-  }
-  // Legacy map shape: { sessionKey: { ... } }
-  return Object.entries(record).map(([key, val]) =>
-    normalizeSingleSessionDetail(key, val),
-  );
-}
-
-/** Normalize a single session detail entry (shared by array, envelope, and map paths). */
-function normalizeSingleSessionDetail(
-  fallbackKey: string,
-  entry: unknown,
-): SessionDetailEntry {
-  const rec = asRecord(entry);
-  const key = asString(rec.key, fallbackKey || "unknown");
-  // Derive agentId from key if not explicit (e.g. "agent:ceo:main" → "ceo")
-  const agentId = asString(
-    rec.agentId,
-    key.startsWith("agent:") ? (key.split(":")[1] ?? "") : "",
-  );
-  return {
-    ...rec,
-    key,
-    agentId,
-    status: asString(rec.status, "unknown"),
-    ...optionalString("displayName", rec.displayName),
-    ...optionalString("kind", rec.kind),
-    ...optionalString("channel", rec.channel),
-    ...optionalNumber("messageCount", rec.messageCount),
-    ...optionalNumber("tokenCount", rec.tokenCount),
-    ...optionalNumber("lastActivityAt", rec.lastActivityAt),
-    ...optionalNumber("createdAt", rec.createdAt),
-  };
-}

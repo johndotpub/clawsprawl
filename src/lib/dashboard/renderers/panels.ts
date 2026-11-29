@@ -6,16 +6,12 @@ import {
   formatTokenCount,
   formatEventPreview,
   latestCronRunsByJob,
-  summarizeProviderHealth,
 } from "../adapters";
 import type { DashboardState } from "../store";
 import type {
   AuditTimelineEntry,
-  ConfigSchemaEntry,
   NodeFleetEntry,
-  ProgressCard,
   SkillProposalEntry,
-  StabilityEntry,
   UsageTimeseriesEntry,
 } from "../../gateway/types";
 import {
@@ -25,9 +21,7 @@ import {
   escapeHtml,
   eventBucket,
   extractTimestamp,
-  filterEvents,
   formatAge,
-  formatAgentModel,
   formatContextWindow,
   label,
   muted,
@@ -62,21 +56,6 @@ export function renderEventRows(
   return rows.length > 0 ? rows.join("") : emptyRow("No live events yet.");
 }
 
-export function renderAgentRows(
-  state: DashboardState,
-  sessionCounts: Map<string, number>,
-): string {
-  const rows = state.agents.map((agent) => {
-    const agentId = asString(agent.id, "unknown");
-    const count = sessionCounts.get(agentId) ?? 0;
-    const model = formatAgentModel(agent.model);
-    return row(
-      [label(agentId), muted(`sessions:${count}`), tag(model)],
-      "stack",
-    );
-  });
-  return rows.length > 0 ? rows.join("") : emptyRow("No agents loaded.");
-}
 
 export function renderCronRows(state: DashboardState): string {
   const runByJob = latestCronRunsByJob(state.cronRuns);
@@ -118,20 +97,6 @@ export function renderCronRows(state: DashboardState): string {
   return rows.length > 0 ? rows.join("") : emptyRow("No cron data loaded.");
 }
 
-export function renderProviderRows(state: DashboardState): string {
-  const summary = summarizeProviderHealth(state.models);
-  const rows = summary.map((entry) => {
-    const tone: "ok" | "warn" = entry.status === "healthy" ? "ok" : "warn";
-    return row([
-      label(entry.provider),
-      badge(tone, entry.status),
-      tag(`models:${entry.modelCount}`),
-    ]);
-  });
-  return rows.length > 0
-    ? rows.join("")
-    : emptyRow("No model provider data loaded.");
-}
 
 export function renderSessionRows(state: DashboardState): string {
   const sessions = state.sessions.slice(0, SESSION_DISPLAY_LIMIT);
@@ -196,18 +161,14 @@ export function renderHealthRows(state: DashboardState): string {
   );
 
   for (const ch of extractChannelHealth(state.health)) {
-    const probeTone: "ok" | "error" = ch.probeOk ? "ok" : "error";
-    const probeLabel = ch.probeOk ? "probe ok" : "probe fail";
     const probeMs = ch.probeMs !== null ? ` ${ch.probeMs}ms` : "";
     const runningCls = ch.running
       ? "text-terminal-green"
       : "text-terminal-muted";
     const runningText = ch.running ? "running" : "stopped";
-    const children = [
-      label(ch.label),
-      badge(probeTone, `${probeLabel}${probeMs}`),
-      `<span class="${runningCls}">${escapeHtml(runningText)}</span>`,
-    ];
+    const children = [label(ch.label)];
+    if (ch.probed) children.push(badge(ch.probeOk ? "ok" : "error", `${ch.probeOk ? "probe ok" : "probe fail"}${probeMs}`));
+    children.push(`<span class="${runningCls}">${escapeHtml(runningText)}</span>`);
     if (ch.botUsername) children.push(tag(`bot:${ch.botUsername}`));
     const errorLine = channelErrorDetail(ch.lastError);
     parts.push(errorLine ? rowWithDetail(children, errorLine) : row(children));
@@ -530,245 +491,11 @@ export function renderMemoryStatusRows(state: DashboardState): string {
   return parts.join("");
 }
 
-export function renderConfigRows(state: DashboardState): string {
-  if (!state.configData) return emptyRow("No config data loaded.");
 
-  const entries = Object.entries(state.configData);
-  if (entries.length === 0) return emptyRow("Config is empty.");
 
-  const rows = entries.map(([key, value]) => {
-    let display: string;
-    if (typeof value === "object" && value !== null) {
-      const json = JSON.stringify(value);
-      display = truncate(json, 100);
-    } else {
-      display = String(value);
-    }
-    return row([tag(key), muted(display)], "stack");
-  });
-  return rows.join("");
-}
 
-export function renderPermissionActivityRows(state: DashboardState): string {
-  const events = filterEvents(
-    state.events,
-    (name) =>
-      name.startsWith("exec.approval.") || name.startsWith("plugin.approval."),
-  );
 
-  if (events.length === 0) return emptyRow("No permission events yet.");
 
-  return events
-    .map((event) => {
-      const eventName = asString(event.event, "approval");
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      const tool = asString(payload.tool, asString(payload.toolName, ""));
-      const action = asString(payload.action, "");
-      const result = asString(payload.result, asString(payload.response, ""));
-      const timestamp = extractTimestamp(payload, event.receivedAt);
-
-      const isRequested = eventName.endsWith(".requested");
-      const tone: "ok" | "warn" | "muted" = isRequested
-        ? "warn"
-        : result === "granted"
-          ? "ok"
-          : "muted";
-      const statusText = isRequested ? "requested" : result || "resolved";
-
-      const parts: string[] = [tag(timestamp), badge(tone, statusText)];
-      if (tool) parts.push(label(tool));
-      if (action) parts.push(muted(action));
-      return row(parts);
-    })
-    .join("");
-}
-
-export function renderToolExecutionRows(state: DashboardState): string {
-  const events = filterEvents(state.events, (name) => name === "session.tool");
-
-  if (events.length === 0) return emptyRow("No tool executions yet.");
-
-  return events
-    .map((event) => {
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      const tool = asString(
-        payload.tool,
-        asString(payload.toolName, asString(payload.name, "")),
-      );
-      const durationMs =
-        typeof payload.durationMs === "number" ? payload.durationMs : null;
-      const success = payload.success === true || payload.ok === true;
-      const error = asString(payload.error, "");
-      const status = asString(payload.status, "");
-      const timestamp = extractTimestamp(payload, event.receivedAt);
-
-      const isRunning = status === "running" || status === "pending";
-      const tone: "ok" | "error" | "warn" = isRunning
-        ? "warn"
-        : success && !error
-          ? "ok"
-          : "error";
-      const statusText = isRunning
-        ? "running"
-        : success && !error
-          ? "ok"
-          : "fail";
-
-      const parts: string[] = [tag(timestamp), badge(tone, statusText)];
-      if (tool) parts.push(label(tool));
-      if (durationMs !== null) parts.push(muted(`${durationMs}ms`));
-
-      if (error) {
-        return rowWithDetail(
-          parts,
-          `<p class="mt-1 text-terminal-error">${escapeHtml(truncate(error, 80))}</p>`,
-        );
-      }
-      return row(parts);
-    })
-    .join("");
-}
-
-export function renderFileTrackingRows(state: DashboardState): string {
-  const parts: string[] = [];
-
-  if (state.fileStatus && state.fileStatus.length > 0) {
-    parts.push(
-      row([
-        muted("📁 Modified files"),
-        tag(`${state.fileStatus.length} files`),
-      ]),
-    );
-    for (const file of state.fileStatus.slice(0, 20)) {
-      const statusTone: "ok" | "warn" | "error" | "muted" =
-        file.status === "modified"
-          ? "warn"
-          : file.status === "added"
-            ? "ok"
-            : file.status === "deleted"
-              ? "error"
-              : "muted";
-      const fileParts: string[] = [
-        label(file.path),
-        badge(statusTone, file.status),
-      ];
-      if (file.language) fileParts.push(muted(file.language));
-      if (typeof file.modifiedAt === "number")
-        fileParts.push(muted(formatAge(file.modifiedAt)));
-      parts.push(row(fileParts, "stack"));
-    }
-    if (state.fileStatus.length > 20) {
-      parts.push(emptyRow(`… and ${state.fileStatus.length - 20} more files`));
-    }
-  }
-
-  const fileEvents = filterEvents(state.events, (name) =>
-    name.startsWith("file."),
-  );
-
-  if (fileEvents.length > 0) {
-    parts.push(
-      row([muted("📝 Recent file events"), tag(`${fileEvents.length} events`)]),
-    );
-    for (const event of fileEvents) {
-      const eventName = asString(event.event, "file");
-      const payload = (event.payload ?? {}) as Record<string, unknown>;
-      const filePath = asString(payload.path, asString(payload.file, ""));
-      const action = eventName.replace("file.", "");
-      const timestamp = extractTimestamp(payload, event.receivedAt);
-
-      const eventParts: string[] = [tag(timestamp), badge("muted", action)];
-      if (filePath) eventParts.push(label(filePath));
-      parts.push(row(eventParts, "stack"));
-    }
-  }
-
-  return parts.length > 0
-    ? parts.join("")
-    : emptyRow("No file changes tracked yet.");
-}
-
-export function renderProgressCardRows(
-  cards: Record<string, ProgressCard>,
-  activeRunIds: string[] | null,
-): string {
-  const entries = Object.values(cards);
-  if (entries.length === 0) return emptyRow("No progress cards loaded.");
-
-  const running = new Set(activeRunIds ?? []);
-
-  const rows = entries.map((card) => {
-    const title = card.title ?? card.sessionKey;
-    const steps = card.steps;
-
-    // Progress bar text: `#` completed, `=` in progress, `-` pending.
-    const done = steps.filter((s) => s.status === "completed").length;
-    const bar = steps
-      .map((s) =>
-        s.status === "completed" ? "#" : s.status === "in_progress" ? "=" : "-",
-      )
-      .join("");
-    const barText =
-      steps.length > 0 ? `[${bar}] ${done}/${steps.length}` : "[—] 0/0";
-
-    const current = steps.find((s) => s.status === "in_progress");
-    const live = running.has(card.sessionKey);
-
-    const parts: string[] = [label(title)];
-    parts.push(tag(barText));
-    if (current) parts.push(muted(truncate(current.step, 60)));
-    // Live marker: card's session is in the gateway's activeRunIds snapshot.
-    if (live) parts.push(badge("ok", "● live"));
-    return row(parts, "stack");
-  });
-
-  return rows.join("");
-}
-
-export function renderSessionDetailRows(state: DashboardState): string {
-  if (!state.sessionDetails) return emptyRow("No session detail data loaded.");
-  if (state.sessionDetails.length === 0) return emptyRow("No active sessions.");
-
-  const rows = state.sessionDetails
-    .slice(0, SESSION_DISPLAY_LIMIT)
-    .map((session) => {
-      const displayName = asString(session.displayName, session.key);
-      const agentId = session.agentId;
-      const status = session.status;
-      const kind = asString(session.kind, "");
-      const channel = asString(session.channel, "");
-
-      const statusTone: "ok" | "error" | "warn" | "muted" =
-        status === "running"
-          ? "ok"
-          : status === "error"
-            ? "error"
-            : status === "idle"
-              ? "warn"
-              : "muted";
-
-      const parts: string[] = [label(displayName)];
-      if (agentId) parts.push(tag(agentId));
-      parts.push(badge(statusTone, status));
-      if (kind) parts.push(muted(kind));
-      if (channel) parts.push(muted(channel));
-      if (typeof session.messageCount === "number")
-        parts.push(muted(`msgs:${session.messageCount}`));
-      if (typeof session.tokenCount === "number")
-        parts.push(muted(`tokens:${session.tokenCount}`));
-      if (typeof session.lastActivityAt === "number")
-        parts.push(muted(formatAge(session.lastActivityAt)));
-      return row(parts, "stack");
-    });
-
-  const overflow =
-    state.sessionDetails.length > SESSION_DISPLAY_LIMIT
-      ? emptyRow(
-          `… and ${state.sessionDetails.length - SESSION_DISPLAY_LIMIT} more`,
-        )
-      : "";
-  return rows.join("") + overflow;
-}
 
 // ---------------------------------------------------------------------------
 // Phase 3 read-only panels (gateway ≥ 2026.9, method-gated)
@@ -827,26 +554,6 @@ export function renderNodeFleetRows(nodes: NodeFleetEntry[] | null): string {
   return rows.join("") + overflow;
 }
 
-/** Render Gateway Stability rows from `diagnostics.stability`. */
-export function renderStabilityRows(
-  entries: StabilityEntry[] | null | undefined,
-): string {
-  if (entries === undefined) return emptyRow("Stability data unavailable.");
-  if (!entries || entries.length === 0)
-    return emptyRow("No stability events recorded.");
-
-  const recent = entries.slice(-20);
-  const rows = recent.map((entry) => {
-    const parts: string[] = [tag(entry.ts), label(entry.kind)];
-    if (entry.summary) parts.push(muted(truncate(entry.summary, 70)));
-    return row(parts, "stack");
-  });
-  const overflow =
-    entries.length > 20
-      ? emptyRow(`… oldest ${entries.length - 20} entries hidden`)
-      : "";
-  return rows.join("") + overflow;
-}
 
 /** Render Audit Timeline rows from `audit.activity.list`. */
 export function renderAuditTimelineRows(
@@ -882,26 +589,6 @@ export function renderAuditTimelineRows(
   return rows.join("") + overflow;
 }
 
-/** Render Config Schema rows from `config.schema` (alphabetical, capped). */
-export function renderConfigSchemaRows(
-  schema: Record<string, ConfigSchemaEntry> | null,
-): string {
-  if (!schema) return emptyRow("No config schema data loaded.");
-  const keys = Object.keys(schema).sort();
-  if (keys.length === 0) return emptyRow("Config schema is empty.");
-
-  const shown = keys.slice(0, 50);
-  const rows = shown.map((key) => {
-    const entry = schema[key];
-    const parts: string[] = [tag(key)];
-    if (entry.type) parts.push(muted(entry.type));
-    if (entry.description) parts.push(muted(truncate(entry.description, 80)));
-    return row(parts, "stack");
-  });
-  const overflow =
-    keys.length > 50 ? emptyRow(`… and ${keys.length - 50} more`) : "";
-  return rows.join("") + overflow;
-}
 
 /** Render Skill Proposal queue rows from `skills.proposals.list`. */
 export function renderSkillProposalRows(

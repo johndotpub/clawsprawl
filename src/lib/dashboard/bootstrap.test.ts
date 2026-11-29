@@ -5,6 +5,11 @@ import { PRIVATE_DASHBOARD_PANELS, PUBLIC_DASHBOARD_PANELS } from './panel-confi
 type Listener = (event?: { preventDefault?: () => void }) => void;
 
 class MockElement {
+  /** Stand-in for the panel's enclosing <article> (method gating hides it). */
+  article = { hidden: false };
+  closest(): { hidden: boolean } {
+    return this.article;
+  }
   textContent = '';
   className = '';
   innerHTML = '';
@@ -59,10 +64,16 @@ function makeSnapshot(connectionState: string) {
     channelsStatus: null,
     cronScheduler: null,
     memoryStatus: null,
-    configData: null,
-    fileStatus: null,
-    sessionDetails: null,
     availableMethods: ['status', 'agents.list'],
+    summary: {
+      status: connectionState === 'connected' ? 'ok' : 'down',
+      agents: [{ id: 'ceo', busy: true, sessions: 1 }],
+      channels: [],
+      cron: { total: 0, healthy: 0, failing: 0 },
+      tokensDaily: [],
+      toolCount: 0,
+      skillCount: 0,
+    },
   };
 }
 
@@ -89,22 +100,15 @@ describe('initGatewayDashboard', () => {
   function installGlobals(withPrivate = false, privateConfigured = true): void {
     const baseIds = [
       'gateway-dashboard-root',
-      'gateway-connection-state',
-      'gateway-agents',
-      'gateway-sessions',
-      'gateway-updated',
       'gateway-message',
-      'gateway-agent-list',
-      'gateway-retry',
-      'gateway-retry-note',
-      'gateway-stale-badge',
-      'gateway-reconnect-count',
-      'gateway-error-count',
-      'hero-agent-count',
-      'hero-status-dot',
-      'hero-status-text',
+      'fleet-status',
+      'kpi-agents',
+      'kpi-channels',
+      'kpi-cron',
+      'kpi-updated',
       'private-view-form',
       'private-view-token',
+      'private-view-feedback',
       ...PUBLIC_DASHBOARD_PANELS.map((panel) => panel.id),
     ];
 
@@ -190,8 +194,9 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    expect(elements.get('gateway-connection-state')?.textContent).toBe('connected');
-    expect(elements.get('gateway-message')?.textContent).toContain('public panels');
+    expect(elements.get('fleet-status')?.textContent).toBe('operational');
+    expect(elements.get('kpi-agents')?.textContent).toBe('1 agent · 1 busy');
+    expect(elements.get('gateway-message')?.textContent).toContain('Fleet operational');
 
     elements.get('private-view-form')?.dispatch('submit', { preventDefault: () => undefined });
     await flushAsyncWork();
@@ -224,13 +229,13 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    await waitFor(() => (elements.get('gateway-message')?.textContent ?? '').includes('private view unlocked'));
+    await waitFor(() => (elements.get('gateway-message')?.textContent ?? '').includes('Fleet operational'));
 
-    expect(elements.get('gateway-message')?.textContent).toContain('private view unlocked');
-    expect(eventSources).toHaveLength(2);
+    // One stream in private mode: it carries snapshot invalidations too.
+    expect(eventSources).toHaveLength(1);
 
-    eventSources[1]?.emit('gateway-event', { event: 'session.tool', payload: { tool: 'bash' }, seq: 1 });
-    eventSources[1]?.emit('snapshot-updated');
+    eventSources[0]?.emit('gateway-event', { event: 'session.tool', payload: { tool: 'bash' }, seq: 1 });
+    eventSources[0]?.emit('snapshot-updated');
 
     elements.get('private-view-lock')?.dispatch('click');
     await flushAsyncWork();
@@ -252,7 +257,7 @@ describe('initGatewayDashboard', () => {
     await flushAsyncWork();
 
     expect(fetchSpy).not.toHaveBeenCalledWith('/api/private/session', expect.anything());
-    expect(elements.get('gateway-message')?.textContent).toContain('Enter a valid bearer token');
+    expect(elements.get('private-view-feedback')?.textContent).toContain('Enter your bearer token');
   });
 
   it('shows unlock error when private session endpoint rejects token', async () => {
@@ -272,7 +277,7 @@ describe('initGatewayDashboard', () => {
     elements.get('private-view-form')?.dispatch('submit', { preventDefault: () => undefined });
     await flushAsyncWork();
 
-    expect(elements.get('gateway-message')?.textContent).toContain('unlock failed');
+    expect(elements.get('private-view-feedback')?.textContent).toContain('Unlock failed');
     expect((window.location.reload as unknown as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
   });
 
@@ -290,7 +295,7 @@ describe('initGatewayDashboard', () => {
     await flushAsyncWork();
 
     expect(fetchSpy).not.toHaveBeenCalledWith('/api/private/session', expect.anything());
-    expect(elements.get('gateway-message')?.textContent).toContain('Enter a valid bearer token');
+    expect(elements.get('private-view-feedback')?.textContent).toContain('Enter your bearer token');
   });
 
   it('reloads when private snapshot auth expires and handles SSE error hooks', async () => {
@@ -338,7 +343,7 @@ describe('initGatewayDashboard', () => {
     const privateHtml = () => PRIVATE_DASHBOARD_PANELS.map((panel) => elements.get(panel.id)?.innerHTML);
     const before = privateHtml();
 
-    eventSources[1]?.emit('snapshot-updated');
+    eventSources[0]?.emit('snapshot-updated');
     await flushAsyncWork();
 
     expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/public/dashboard.json'))).toBe(false);
@@ -357,6 +362,23 @@ describe('initGatewayDashboard', () => {
     }
   });
 
+  it('hides private panels whose gateway method is not advertised', async () => {
+    installGlobals(true);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
+      ...makeSnapshot('connected'),
+      availableMethods: ['node.list'],
+    }), { status: 200 }));
+
+    initGatewayDashboard();
+    await flushAsyncWork();
+
+    const byKey = (key: string) => elements.get(PRIVATE_DASHBOARD_PANELS.find((panel) => panel.key === key)!.id)!;
+    expect(byKey('nodeFleetListEl').article.hidden).toBe(false);
+    expect(byKey('auditTimelineListEl').article.hidden).toBe(true);
+    expect(byKey('skillProposalsListEl').article.hidden).toBe(true);
+    expect(byKey('sessionListEl').article.hidden).toBe(false);
+  });
+
   it('keeps the server stale flag instead of stamping the fetch as fresh', async () => {
     installGlobals(false);
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
@@ -368,7 +390,8 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    expect(elements.get('gateway-stale-badge')?.textContent).toContain('stale');
+    const gatewayPanel = PUBLIC_DASHBOARD_PANELS.find((panel) => panel.key === 'statusListEl')!;
+    expect(elements.get(gatewayPanel.id)?.innerHTML).toContain('stale');
   });
 
   it('renders public cron health when the public snapshot nulls cron arrays', async () => {
@@ -402,22 +425,6 @@ describe('initGatewayDashboard', () => {
     expect(eventSources).toHaveLength(2);
   });
 
-  it('retries bootstrap when retry button is pressed', async () => {
-    installGlobals(false, true);
-
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => (
-      new Response(JSON.stringify(makeSnapshot('connected')), { status: 200 })
-    ));
-
-    initGatewayDashboard();
-    await flushAsyncWork();
-    const initialCalls = fetchSpy.mock.calls.length;
-
-    elements.get('gateway-retry')?.dispatch('click');
-    await flushAsyncWork();
-
-    expect(fetchSpy.mock.calls.length).toBeGreaterThan(initialCalls);
-  });
 
   it('marks connection error on failed public snapshot and refreshes on public SSE snapshot updates', async () => {
     installGlobals(false, true);
@@ -429,11 +436,12 @@ describe('initGatewayDashboard', () => {
     initGatewayDashboard();
     await flushAsyncWork();
 
-    expect(elements.get('gateway-connection-state')?.textContent).toBe('error');
+    expect(elements.get('fleet-status')?.textContent).toBe('unknown');
 
     const callsBeforeSse = fetchSpy.mock.calls.length;
     eventSources[0]?.emit('snapshot-updated');
     await flushAsyncWork();
     expect(fetchSpy.mock.calls.length).toBeGreaterThan(callsBeforeSse);
+    expect(elements.get('fleet-status')?.textContent).toBe('operational');
   });
 });

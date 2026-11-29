@@ -1,51 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardState } from "./store";
 import {
-  connectionClass,
   escapeHtml,
   eventBucket,
   formatAge,
   formatContextWindow,
-  renderAgentRows,
   renderAuditTimelineRows,
   renderChannelsStatusRows,
-  renderConfigRows,
-  renderConfigSchemaRows,
   renderCronRows,
   renderCronSchedulerRows,
   renderEventRows,
-  renderFileTrackingRows,
   renderHealthRows,
   renderMemoryStatusRows,
   renderModelRows,
   renderNodeFleetRows,
-  renderPermissionActivityRows,
   renderPresenceRows,
-  renderProgressCardRows,
-  renderProviderRows,
-  renderSessionDetailRows,
   renderSessionRows,
   renderSkeletonRows,
   renderSkillsRows,
   renderSkillProposalRows,
   renderStatusRows,
-  renderStabilityRows,
   renderToolCatalogRows,
-  renderToolExecutionRows,
   renderUsageCostRows,
   renderUsageTimeseriesRows,
 } from "./renderers";
 import {
   normalizeAuditTimeline,
-  normalizeConfigSchema,
   normalizeNodeFleet,
   normalizeSkillProposals,
-  normalizeStability,
   normalizeUsageTimeseries,
-  normalizeProgressCard,
 } from "./adapters";
 import { SESSION_DISPLAY_LIMIT, badge, extractTimestamp } from "./renderers/shared";
-import type { ProgressCard } from "../gateway/types";
 
 const baseState: DashboardState = {
   connectionState: "connected",
@@ -70,30 +55,20 @@ const baseState: DashboardState = {
   channelsStatus: null,
   cronScheduler: null,
   memoryStatus: null,
-  configData: null,
-  fileStatus: null,
-  sessionDetails: null,
   updateAvailable: null,
   shutdown: null,
   gatewayCapabilities: [],
   scopeHints: [],
-  progressCards: {},
   activeRunIds: [],
   usageTimeseries: null,
   nodeFleet: null,
-  stability: null,
   auditTimeline: null,
-  configSchema: null,
   skillProposals: null,
+  summary: null,
+  availableMethods: [],
 };
 
 describe("dashboard renderers", () => {
-  it("maps connection states to semantic classes", () => {
-    expect(connectionClass("connected")).toContain("text-terminal-green");
-    expect(connectionClass("error")).toContain("text-terminal-error");
-    expect(connectionClass("disconnected")).toContain("text-terminal-error");
-    expect(connectionClass("connecting")).toContain("text-terminal-amber");
-  });
 
   it("maps known events to filter buckets", () => {
     expect(eventBucket("cron")).toBe("cron");
@@ -155,88 +130,8 @@ describe("dashboard renderers", () => {
     expect(filteredRows).not.toContain("heartbeat");
   });
 
-  it("renders agent rows with string model and session count", () => {
-    const state = {
-      ...baseState,
-      agents: [{ id: "GIBSON", model: "ollama/x" }],
-    };
 
-    const html = renderAgentRows(
-      state as unknown as DashboardState,
-      new Map([["GIBSON", 3]]),
-    );
-    expect(html).toContain("GIBSON");
-    expect(html).toContain("sessions:3");
-    expect(html).toContain("ollama/x");
-    expect(html).toContain("bg-terminal-surface-2");
-  });
 
-  it("renders agent rows with AgentModel object { primary, fallbacks }", () => {
-    const state = {
-      ...baseState,
-      agents: [
-        {
-          id: "ceo",
-          model: { primary: "ollama-cloud/qwen3.5:cloud", fallbacks: [] },
-        },
-      ],
-    };
-
-    const html = renderAgentRows(
-      state as unknown as DashboardState,
-      new Map([["ceo", 5]]),
-    );
-    expect(html).toContain("ceo");
-    expect(html).toContain("ollama-cloud/qwen3.5:cloud");
-    expect(html).toContain("sessions:5");
-  });
-
-  it("uses consistent row class across all row renderers", () => {
-    const agentState = { ...baseState, agents: [{ id: "a1" }] };
-    const cronState = {
-      ...baseState,
-      cronJobs: [
-        {
-          name: "j1",
-          id: "j1",
-          schedule: { kind: "cron", expr: "* * *" },
-          enabled: true,
-        },
-      ],
-    };
-    const providerState = {
-      ...baseState,
-      models: [{ id: "p/m", provider: "p" }],
-    };
-    const eventState = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "heartbeat",
-          payload: { ts: 1712000000000 },
-        },
-      ],
-    };
-
-    const sharedClass =
-      "rounded border border-terminal-border bg-terminal-surface-2 px-3 py-2";
-    expect(
-      renderAgentRows(agentState as unknown as DashboardState, new Map()),
-    ).toContain(sharedClass);
-    expect(renderCronRows(cronState as unknown as DashboardState)).toContain(
-      sharedClass,
-    );
-    expect(
-      renderProviderRows(providerState as unknown as DashboardState),
-    ).toContain(sharedClass);
-    expect(
-      renderEventRows(
-        eventState as unknown as DashboardState,
-        new Set(["heartbeat"]),
-      ),
-    ).toContain(sharedClass);
-  });
 
   it("renders cron rows with error details when present", () => {
     const state = {
@@ -278,39 +173,15 @@ describe("dashboard renderers", () => {
     expect(html).toContain("0 0 * * *");
   });
 
-  it("renders provider rows with healthy status for live providers", () => {
-    const state = {
-      ...baseState,
-      models: [{ id: "ollama-cloud/x", provider: "ollama-cloud" }],
-    };
-
-    const html = renderProviderRows(state as unknown as DashboardState);
-    expect(html).toContain("ollama-cloud");
-    expect(html).toContain("healthy");
-    // No phantom degraded entries for absent providers
-    expect(html).not.toContain("openai");
-    expect(html).not.toContain("degraded");
-  });
 
   // --- Empty state fallback tests ---
 
-  it("renders empty-state message when agents list is empty", () => {
-    const html = renderAgentRows(
-      baseState as unknown as DashboardState,
-      new Map(),
-    );
-    expect(html).toContain("No agents loaded.");
-  });
 
   it("renders empty-state message when cron jobs list is empty", () => {
     const html = renderCronRows(baseState as unknown as DashboardState);
     expect(html).toContain("No cron data loaded.");
   });
 
-  it("renders empty-state message when provider models list is empty", () => {
-    const html = renderProviderRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No model provider data loaded.");
-  });
 
   it("renders empty-state message when events list is empty", () => {
     const html = renderEventRows(
@@ -355,11 +226,6 @@ describe("dashboard renderers", () => {
 
   // --- connectionClass completeness ---
 
-  it("maps handshaking, reconnecting, and idle states to amber class", () => {
-    expect(connectionClass("handshaking")).toContain("text-terminal-amber");
-    expect(connectionClass("reconnecting")).toContain("text-terminal-amber");
-    expect(connectionClass("idle")).toContain("text-terminal-amber");
-  });
 
   // --- eventBucket completeness ---
 
@@ -1199,391 +1065,34 @@ describe("dashboard renderers", () => {
 
   // --- renderConfigRows ---
 
-  it("renders config rows with key-value pairs", () => {
-    const state = {
-      ...baseState,
-      configData: { port: 18789, debug: false, agents: ["ceo", "ops"] },
-    };
 
-    const html = renderConfigRows(state as unknown as DashboardState);
-    expect(html).toContain("port");
-    expect(html).toContain("18789");
-    expect(html).toContain("debug");
-    expect(html).toContain("false");
-    expect(html).toContain("agents");
-  });
 
-  it("renders empty-state when config data is null", () => {
-    const html = renderConfigRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No config data loaded.");
-  });
-
-  it("renders empty-state when config is empty object", () => {
-    const state = { ...baseState, configData: {} };
-    const html = renderConfigRows(state as unknown as DashboardState);
-    expect(html).toContain("Config is empty.");
-  });
 
   // --- renderPermissionActivityRows ---
 
-  it("renders exec.approval.requested events with warn badge", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "exec.approval.requested",
-          payload: {
-            tool: "write_file",
-            action: "overwrite",
-            ts: 1712345678000,
-          },
-        },
-      ],
-    };
 
-    const html = renderPermissionActivityRows(
-      state as unknown as DashboardState,
-    );
-    expect(html).toContain("requested");
-    expect(html).toContain("write_file");
-    expect(html).toContain("overwrite");
-    expect(html).toContain("status-warn");
-  });
 
-  it("renders approval resolved events with granted/denied badges", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "exec.approval.resolved",
-          payload: { tool: "exec_cmd", result: "granted", ts: 1712345679000 },
-        },
-        {
-          type: "event" as const,
-          event: "plugin.approval.resolved",
-          payload: { tool: "rm_file", result: "denied", ts: 1712345680000 },
-        },
-      ],
-    };
 
-    const html = renderPermissionActivityRows(
-      state as unknown as DashboardState,
-    );
-    expect(html).toContain("granted");
-    expect(html).toContain("denied");
-    expect(html).toContain("exec_cmd");
-    expect(html).toContain("rm_file");
-    expect(html).toContain("status-ok");
-    expect(html).toContain("status-muted");
-  });
-
-  it("renders empty-state when no permission events exist", () => {
-    const html = renderPermissionActivityRows(
-      baseState as unknown as DashboardState,
-    );
-    expect(html).toContain("No permission events yet.");
-  });
-
-  it("filters only approval events from mixed event stream", () => {
-    const state = {
-      ...baseState,
-      events: [
-        { type: "event" as const, event: "heartbeat", payload: { ok: true } },
-        {
-          type: "event" as const,
-          event: "exec.approval.requested",
-          payload: { tool: "bash", ts: 1712345678000 },
-        },
-        {
-          type: "event" as const,
-          event: "session.tool",
-          payload: { tool: "read", ts: 1712345678000 },
-        },
-      ],
-    };
-
-    const html = renderPermissionActivityRows(
-      state as unknown as DashboardState,
-    );
-    expect(html).toContain("bash");
-    expect(html).not.toContain("heartbeat");
-    expect(html).not.toContain("read");
-  });
 
   // --- renderToolExecutionRows ---
 
-  it("renders session.tool events with running status as warn badge", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "session.tool",
-          payload: { tool: "read_file", status: "running", ts: 1712345678000 },
-        },
-      ],
-    };
 
-    const html = renderToolExecutionRows(state as unknown as DashboardState);
-    expect(html).toContain("running");
-    expect(html).toContain("read_file");
-    expect(html).toContain("status-warn");
-  });
 
-  it("renders session.tool success with ok badge and duration", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "session.tool",
-          payload: {
-            tool: "write_file",
-            success: true,
-            durationMs: 42,
-            ts: 1712345679000,
-          },
-        },
-      ],
-    };
 
-    const html = renderToolExecutionRows(state as unknown as DashboardState);
-    expect(html).toContain("ok");
-    expect(html).toContain("write_file");
-    expect(html).toContain("42ms");
-    expect(html).toContain("status-ok");
-  });
 
-  it("renders session.tool failure with error badge and error text", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "session.tool",
-          payload: {
-            tool: "exec_cmd",
-            success: false,
-            error: "Command timed out",
-            durationMs: 5000,
-            ts: 1712345680000,
-          },
-        },
-      ],
-    };
-
-    const html = renderToolExecutionRows(state as unknown as DashboardState);
-    expect(html).toContain("fail");
-    expect(html).toContain("exec_cmd");
-    expect(html).toContain("5000ms");
-    expect(html).toContain("Command timed out");
-    expect(html).toContain("text-terminal-error");
-    expect(html).toContain("status-error");
-  });
-
-  it("renders empty-state when no tool execution events exist", () => {
-    const html = renderToolExecutionRows(
-      baseState as unknown as DashboardState,
-    );
-    expect(html).toContain("No tool executions yet.");
-  });
-
-  it("filters only session.tool events from mixed event stream", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "exec.approval.requested",
-          payload: { tool: "bash" },
-        },
-        {
-          type: "event" as const,
-          event: "session.tool",
-          payload: { tool: "grep", ts: 1712345678000 },
-        },
-        {
-          type: "event" as const,
-          event: "file.edited",
-          payload: { path: "/foo" },
-        },
-      ],
-    };
-
-    const html = renderToolExecutionRows(state as unknown as DashboardState);
-    expect(html).toContain("grep");
-    expect(html).not.toContain("bash");
-    expect(html).not.toContain("/foo");
-  });
 
   // --- renderFileTrackingRows ---
 
-  it("renders file status snapshot with modified files", () => {
-    const state = {
-      ...baseState,
-      fileStatus: [
-        { path: "src/index.ts", status: "modified", language: "typescript" },
-        { path: "README.md", status: "added" },
-        { path: "old-file.js", status: "deleted" },
-      ],
-    };
 
-    const html = renderFileTrackingRows(state as unknown as DashboardState);
-    expect(html).toContain("Modified files");
-    expect(html).toContain("3 files");
-    expect(html).toContain("src/index.ts");
-    expect(html).toContain("status-warn"); // modified
-    expect(html).toContain("README.md");
-    expect(html).toContain("status-ok"); // added
-    expect(html).toContain("old-file.js");
-    expect(html).toContain("status-error"); // deleted
-    expect(html).toContain("typescript");
-  });
 
-  it("renders recent file events from SSE stream", () => {
-    const state = {
-      ...baseState,
-      events: [
-        {
-          type: "event" as const,
-          event: "file.edited",
-          payload: { path: "src/main.ts", ts: 1712345678000 },
-        },
-        {
-          type: "event" as const,
-          event: "file.watcher.updated",
-          payload: { path: "package.json", ts: 1712345679000 },
-        },
-      ],
-    };
 
-    const html = renderFileTrackingRows(state as unknown as DashboardState);
-    expect(html).toContain("Recent file events");
-    expect(html).toContain("2 events");
-    expect(html).toContain("src/main.ts");
-    expect(html).toContain("edited");
-    expect(html).toContain("package.json");
-    expect(html).toContain("watcher.updated");
-  });
 
-  it("renders both file status and file events together", () => {
-    const state = {
-      ...baseState,
-      fileStatus: [{ path: "src/lib/store.ts", status: "modified" }],
-      events: [
-        {
-          type: "event" as const,
-          event: "file.edited",
-          payload: { path: "src/lib/store.ts", ts: 1712345678000 },
-        },
-      ],
-    };
-
-    const html = renderFileTrackingRows(state as unknown as DashboardState);
-    expect(html).toContain("Modified files");
-    expect(html).toContain("Recent file events");
-    expect(html).toContain("src/lib/store.ts");
-  });
-
-  it("renders empty-state when no file data exists", () => {
-    const html = renderFileTrackingRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No file changes tracked yet.");
-  });
-
-  it("filters only file events from mixed event stream", () => {
-    const state = {
-      ...baseState,
-      events: [
-        { type: "event" as const, event: "heartbeat", payload: { ok: true } },
-        {
-          type: "event" as const,
-          event: "file.edited",
-          payload: { path: "test.ts", ts: 1712345678000 },
-        },
-        {
-          type: "event" as const,
-          event: "exec.approval.requested",
-          payload: { tool: "bash" },
-        },
-      ],
-    };
-
-    const html = renderFileTrackingRows(state as unknown as DashboardState);
-    expect(html).toContain("test.ts");
-    expect(html).not.toContain("heartbeat");
-    expect(html).not.toContain("bash");
-  });
 
   // --- renderSessionDetailRows ---
 
-  it("renders session detail rows with enriched data", () => {
-    const state = {
-      ...baseState,
-      sessionDetails: [
-        {
-          key: "agent:ceo:main",
-          agentId: "ceo",
-          status: "running",
-          displayName: "CEO Main",
-          kind: "persistent",
-          channel: "discord",
-          messageCount: 42,
-          tokenCount: 1200,
-        },
-        {
-          key: "agent:ops:deploy",
-          agentId: "ops",
-          status: "idle",
-          displayName: "Ops Deploy",
-          kind: "ephemeral",
-        },
-      ],
-    };
 
-    const html = renderSessionDetailRows(state as unknown as DashboardState);
-    expect(html).toContain("CEO Main");
-    expect(html).toContain("ceo");
-    expect(html).toContain("running");
-    expect(html).toContain("persistent");
-    expect(html).toContain("discord");
-    expect(html).toContain("msgs:42");
-    expect(html).toContain("tokens:1200");
-    expect(html).toContain("Ops Deploy");
-    expect(html).toContain("ops");
-    expect(html).toContain("idle");
-  });
 
-  it("renders empty-state when session details is null", () => {
-    const html = renderSessionDetailRows(
-      baseState as unknown as DashboardState,
-    );
-    expect(html).toContain("No session detail data loaded.");
-  });
 
-  it("renders empty-state when session details is empty array", () => {
-    const state = { ...baseState, sessionDetails: [] };
-    const html = renderSessionDetailRows(state as unknown as DashboardState);
-    expect(html).toContain("No active sessions.");
-  });
-
-  it("truncates session details beyond display limit", () => {
-    const sessions = Array.from(
-      { length: SESSION_DISPLAY_LIMIT + 5 },
-      (_, i) => ({
-        key: `s-${i}`,
-        agentId: "ceo",
-        status: "running",
-        displayName: `Session ${i}`,
-      }),
-    );
-    const state = { ...baseState, sessionDetails: sessions };
-    const html = renderSessionDetailRows(state as unknown as DashboardState);
-    expect(html).toContain("Session 0");
-    expect(html).toContain("and");
-    expect(html).toContain("more");
-  });
 
   // --- Coverage gap: channel status with zero accounts (lines 608-609) ---
 
@@ -1641,143 +1150,10 @@ describe("dashboard renderers", () => {
 
   // --- Coverage gap: file tracking with >20 files overflow (line 879) ---
 
-  it("shows overflow message when file status has more than 20 files", () => {
-    const files = Array.from({ length: 25 }, (_, i) => ({
-      path: `src/file-${i}.ts`,
-      status: "modified",
-    }));
-    const state = { ...baseState, fileStatus: files };
-
-    const html = renderFileTrackingRows(state as unknown as DashboardState);
-    expect(html).toContain("25 files");
-    expect(html).toContain("src/file-0.ts");
-    expect(html).toContain("src/file-19.ts");
-    // Should show overflow
-    expect(html).toContain("and 5 more files");
-    // Should NOT render file 20+
-    expect(html).not.toContain("src/file-20.ts");
-  });
 
   // --- Agent progress cards (gateway >= 2026.9) ---
 
-  describe("normalizeProgressCard", () => {
-    it("normalizes a valid card payload", () => {
-      const card = normalizeProgressCard(
-        {
-          sessionKey: "agent:ceo:main",
-          agentId: "ceo",
-          title: "Migration work",
-          steps: [
-            { step: "pull main", status: "completed" },
-            { step: "fix deps", status: "in_progress" },
-            { step: "run tests", status: "pending" },
-          ],
-          updatedAt: "2026-09-14T17:00:00Z",
-        },
-        "agent:ceo:main",
-      );
-      expect(card).not.toBeNull();
-      expect(card?.sessionKey).toBe("agent:ceo:main");
-      expect(card?.agentId).toBe("ceo");
-      expect(card?.title).toBe("Migration work");
-      expect(card?.steps).toHaveLength(3);
-      expect(card?.steps[1]).toEqual({
-        step: "fix deps",
-        status: "in_progress",
-      });
-    });
 
-    it("falls back to the caller-supplied session key", () => {
-      const card = normalizeProgressCard({ steps: [] }, "agent:ops:main");
-      expect(card?.sessionKey).toBe("agent:ops:main");
-    });
-
-    it("skips malformed step entries and defaults unknown statuses to pending", () => {
-      const card = normalizeProgressCard(
-        {
-          sessionKey: "agent:ceo:main",
-          steps: [
-            { step: "valid", status: "completed" },
-            "garbage",
-            null,
-            { status: "in_progress" }, // no step name — skipped
-            { step: "weird status", status: "bananas" },
-          ],
-        },
-        "agent:ceo:main",
-      );
-      expect(card?.steps).toHaveLength(2);
-      expect(card?.steps[0]).toEqual({ step: "valid", status: "completed" });
-      expect(card?.steps[1]).toEqual({
-        step: "weird status",
-        status: "pending",
-      });
-    });
-
-    it("returns null when no usable session key exists", () => {
-      expect(normalizeProgressCard({ steps: [] })).toBeNull();
-      expect(normalizeProgressCard(null, "")).toBeNull();
-    });
-
-    it("tolerates absent optional fields", () => {
-      const card = normalizeProgressCard(
-        {
-          sessionKey: "agent:ceo:main",
-          steps: [{ step: "only step", status: "completed" }],
-        },
-        "agent:ceo:main",
-      );
-      expect(card?.agentId).toBeUndefined();
-      expect(card?.title).toBeUndefined();
-      expect(card?.updatedAt).toBeUndefined();
-    });
-  });
-
-  describe("renderProgressCardRows", () => {
-    const card: ProgressCard = {
-      sessionKey: "agent:ceo:main",
-      title: "Migration work",
-      steps: [
-        { step: "pull main", status: "completed" },
-        { step: "fix deps", status: "in_progress" },
-        { step: "run tests", status: "pending" },
-      ],
-    };
-
-    it("renders title, progress bar, and the in-progress step", () => {
-      const html = renderProgressCardRows({ "agent:ceo:main": card }, []);
-      expect(html).toContain("Migration work");
-      expect(html).toContain("1/3");
-      expect(html).toContain("fix deps");
-    });
-
-    it("shows the live marker only for sessions in activeRunIds", () => {
-      const html = renderProgressCardRows({ "agent:ceo:main": card }, [
-        "agent:ceo:main",
-      ]);
-      expect(html).toContain("● live");
-
-      const htmlInactive = renderProgressCardRows(
-        { "agent:ceo:main": card },
-        [],
-      );
-      expect(htmlInactive).not.toContain("● live");
-    });
-
-    it("renders an empty-state row when no cards exist", () => {
-      const html = renderProgressCardRows({}, null);
-      expect(html).toContain("No progress cards loaded.");
-    });
-
-    it("falls back to sessionKey when the card has no title", () => {
-      const untitled: ProgressCard = {
-        sessionKey: "agent:pfy:main",
-        steps: [],
-      };
-      const html = renderProgressCardRows({ "agent:pfy:main": untitled }, null);
-      expect(html).toContain("agent:pfy:main");
-    });
-  });
 
   // --- Phase 3 panels (gateway >= 2026.9, method-gated) ---
 
@@ -1862,30 +1238,6 @@ describe("dashboard renderers", () => {
     });
   });
 
-  describe("normalizeStability + renderStabilityRows", () => {
-    it("returns undefined for unparseable shapes, rows for valid", () => {
-      expect(normalizeStability("garbage")).toBeUndefined();
-      const entries = normalizeStability({
-        entries: [{ kind: "restart", ts: "t1", summary: "gateway restarted" }],
-      });
-      expect(entries).toHaveLength(1);
-      expect(entries?.[0]?.kind).toBe("restart");
-    });
-
-    it("renders stability feed entries", () => {
-      const html = renderStabilityRows([
-        { ts: "t1", kind: "restart", summary: "gateway restarted" },
-      ]);
-      expect(html).toContain("restart");
-      expect(html).toContain("gateway restarted");
-    });
-
-    it("renders unavailable state for undefined", () => {
-      expect(renderStabilityRows(undefined)).toContain(
-        "Stability data unavailable.",
-      );
-    });
-  });
 
   describe("normalizeAuditTimeline + renderAuditTimelineRows", () => {
     it("normalizes entries with actor fallback and outcome", () => {
@@ -1920,32 +1272,6 @@ describe("dashboard renderers", () => {
     });
   });
 
-  describe("normalizeConfigSchema + renderConfigSchemaRows", () => {
-    it("normalizes schema map skipping malformed values", () => {
-      const schema = normalizeConfigSchema({
-        "gateway.port": { type: "number", description: "Gateway port" },
-        "bad.entry": "garbage",
-      });
-      expect(Object.keys(schema ?? {})).toEqual(["gateway.port"]);
-      expect(schema?.["gateway.port"]?.type).toBe("number");
-    });
-
-    it("renders schema entries alphabetically", () => {
-      const html = renderConfigSchemaRows({
-        "zzz.key": { type: "string" },
-        "aaa.key": { type: "number", description: "first alphabetically" },
-      });
-      expect(html).toContain("aaa.key");
-      expect(html).toContain("zzz.key");
-      expect(html.indexOf("aaa.key")).toBeLessThan(html.indexOf("zzz.key"));
-    });
-
-    it("renders empty state for null", () => {
-      expect(renderConfigSchemaRows(null)).toContain(
-        "No config schema data loaded.",
-      );
-    });
-  });
 
   describe("normalizeSkillProposals + renderSkillProposalRows", () => {
     it("normalizes proposals with verdict fallback and unknown status", () => {
@@ -1995,24 +1321,4 @@ describe("dashboard renderers", () => {
     });
   });
 
-  describe("normalizeConfigSchema extra branches", () => {
-    it("rejects array payloads and keeps default passthrough", () => {
-      expect(normalizeConfigSchema(["array"])).toBeUndefined();
-      const schema = normalizeConfigSchema({
-        "key.with.default": { type: "string", default: "abc", path: "a.b" },
-        skipped: null,
-      });
-      expect(schema?.["key.with.default"]).toEqual({
-        type: "string",
-        default: "abc",
-        path: "a.b",
-      });
-      expect(schema?.skipped).toBeUndefined();
-    });
-
-    it("returns undefined for non-object payloads", () => {
-      expect(normalizeConfigSchema("x")).toBeUndefined();
-      expect(normalizeConfigSchema(null)).toBeUndefined();
-    });
-  });
 });
