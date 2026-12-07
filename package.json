@@ -55,10 +55,10 @@
     "start": "NODE_ENV=production node --allow-fs=dist --allow-fs=/tmp --allow-net dist/server/entry.mjs"
   },
   "dependencies": {
-    "@astrojs/node": "^11.1.14",
+    "@astrojs/node": "^11.1.15",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@tailwindcss/vite": "^4.3.5",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "tailwindcss": "^4.2.4"
   },
   "devDependencies": {
