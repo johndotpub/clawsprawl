@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1.7
 
-FROM cgr.dev/chainguard/node@sha256:aaf2e52e7deb1f4e5e51461ec480516ddd9ed4559188866f131145f93dee0f44 AS deps
+FROM cgr.dev/chainguard/node@sha256:e5a02af1b53fc867300fae7566d1b35d83e48c77c5a1a9cdf86d4a2edb14cb85 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 
-FROM cgr.dev/chainguard/node@sha256:aaf2e52e7deb1f4e5e51461ec480516ddd9ed4559188866f131145f93dee0f44 AS build
+FROM cgr.dev/chainguard/node@sha256:e5a02af1b53fc867300fae7566d1b35d83e48c77c5a1a9cdf86d4a2edb14cb85 AS build
 WORKDIR /app
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY package.json package-lock.json astro.config.mjs tsconfig.json ./
@@ -13,12 +13,12 @@ COPY src/ ./src/
 COPY public/ ./public/
 RUN npm ci --ignore-scripts && npm run build
 
-FROM cgr.dev/chainguard/node@sha256:aaf2e52e7deb1f4e5e51461ec480516ddd9ed4559188866f131145f93dee0f44 AS prod-deps
+FROM cgr.dev/chainguard/node@sha256:e5a02af1b53fc867300fae7566d1b35d83e48c77c5a1a9cdf86d4a2edb14cb85 AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 
-FROM cgr.dev/chainguard/node@sha256:aaf2e52e7deb1f4e5e51461ec480516ddd9ed4559188866f131145f93dee0f44 AS runner
+FROM cgr.dev/chainguard/node@sha256:e5a02af1b53fc867300fae7566d1b35d83e48c77c5a1a9cdf86d4a2edb14cb85 AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
