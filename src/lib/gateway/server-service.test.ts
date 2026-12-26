@@ -34,9 +34,7 @@ describe("GatewayServerService against a live socket", () => {
   });
 
   it("does not let a slow inventory hold up the first snapshot", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const never = connect({ "doctor.memory.status": undefined });
-    const s = await never;
+    const s = await connect({ "doctor.memory.status": { hang: true } });
     expect(s.getSnapshot().agents).toHaveLength(4);
   });
 
@@ -118,6 +116,15 @@ describe("GatewayServerService against a live socket", () => {
     expect(updated).toHaveBeenCalled();
     await eventually(() => expect(s.getSnapshot()).toMatchObject({ connectionState: "connected", stale: false, reconnectCount: 0 }));
   }, 10_000);
+
+  it("stays stale when the gateway drops halfway through a refresh", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    void connect({ "cron.list": { hang: true } }); // keeps the refresh open
+    await eventually(() => expect(service?.getSnapshot().agents).toHaveLength(4));
+    gateway!.drop();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(service!.getSnapshot()).toMatchObject({ stale: true, lastSuccessfulSnapshotAt: null });
+  });
 
   it("reports how to approve an unpaired device, and shares one attempt", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});

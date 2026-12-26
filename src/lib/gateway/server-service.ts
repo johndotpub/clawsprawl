@@ -364,7 +364,8 @@ export class GatewayServerService {
       // connected gateway that answers nothing must read as stale.
       if (tier === FAST_READS) {
         this.cache.lastUpdatedAt = new Date().toISOString();
-        this.cache.stale = !outcomes.some(Boolean);
+        // The connection may have dropped while these reads were running.
+        this.cache.stale = this.client.connectionState !== "connected" || !outcomes.some(Boolean);
         if (!this.cache.stale) this.cache.lastSuccessfulSnapshotAt = this.cache.lastUpdatedAt;
       }
       this.cache.scopeHints = [...this.scopeHints.values()];

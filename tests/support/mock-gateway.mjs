@@ -55,6 +55,7 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
         return;
       }
       const result = data[method];
+      if (result?.hang) return; // a read that never answers
       if (result?.refuse) refuse(id, result.refuse);
       else if (result === undefined) refuse(id, { code: 'UNKNOWN_METHOD', message: `unknown method: ${method}` });
       else reply(id, result);
