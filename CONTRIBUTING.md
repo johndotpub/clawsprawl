@@ -49,7 +49,8 @@ The browser never connects to the OpenClaw gateway directly.
 - [ ] `npm run test` passes
 - [ ] `npm run build` passes
 - [ ] `npm run typecheck` passes (`astro check` — type errors in `.astro` + `.ts` files)
-- [ ] `npm run qa:strict` passes (lint + shellcheck + typecheck + coverage gates + docs coverage + build)
+- [ ] `npm run typecheck:native` passes (TypeScript 7 native compiler, `.ts` files only)
+- [ ] `npm run qa:strict` passes (lint + shellcheck + both typechecks + coverage gates + docs coverage + build)
 - [ ] `npm run test:e2e` passes for UI/runtime changes
 - [ ] `docs/technical-design-plan.md` updated for new phases or architecture changes
 - [ ] `CHANGELOG.md` updated for release-worthy changes
