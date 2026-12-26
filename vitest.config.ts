@@ -20,8 +20,6 @@ export default defineConfig({
         'src/middleware.ts',
         // bootstrap.ts is DOM wiring: covered in a real browser by tests/e2e
         'src/lib/dashboard/bootstrap.ts',
-        // theme-switch.ts is browser-side vanilla JS (localStorage + DOM) — tested via e2e
-        'src/scripts/theme-switch.ts',
       ],
       thresholds: {
         lines: 90,

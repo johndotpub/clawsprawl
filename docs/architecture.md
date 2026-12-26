@@ -85,4 +85,4 @@ Public panels must render from `state.summary` alone. To publish something new, 
 ## Branding
 
 - **Profiles** set the title and description: `src/config/profiles/`. Private ones go in `*.local.ts` (gitignored); `npm run ops -- init-local-profile` creates one.
-- **Themes** are six dark presets in `src/config/themes/presets.ts`. Styles use only the `--color-terminal-*` tokens, so a new preset needs no CSS.
+- **Themes** are six dark presets in `src/config/themes/presets.ts`. Styles use only the `--color-terminal-*` tokens, so a new preset needs no CSS. `accent` is the theme's own color; `green`, `amber` and `error` always mean ok, warning and error, and a test checks that they are readable and easy to tell apart. `public/theme.js` applies a saved theme before the first paint.

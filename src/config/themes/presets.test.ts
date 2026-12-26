@@ -1,103 +1,85 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_THEMES, sprawlTheme } from './presets';
-import { listThemes, resolveTheme } from './index';
-import { DEFAULT_THEME_ID } from './types';
+import { resolveTheme } from './index';
+import { BUILTIN_THEMES } from './presets';
+import { THEME_TOKENS } from './types';
 
-const TOKEN_KEYS = [
-  '--color-terminal-bg', '--color-terminal-surface', '--color-terminal-surface-2',
-  '--color-terminal-border', '--color-terminal-text', '--color-terminal-muted',
-  '--color-terminal-green', '--color-terminal-amber', '--color-terminal-cyan',
-  '--color-terminal-error',
-] as const;
+type Rgb = [number, number, number];
 
-const HEX = /^#[0-9a-f]{6}$/i;
+const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb;
+const linear = (color: Rgb): Rgb => color.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)) as Rgb;
+/** What `color-mix(in srgb, a 14%, transparent)` over `b` looks like: a status badge. */
+const tint = (a: Rgb, b: Rgb): Rgb => a.map((c, i) => c * 0.14 + b[i]! * 0.86) as Rgb;
 
-function relativeLuminance(hex: string): number {
-  const r = parseInt(hex.slice(1, 3), 16) / 255;
-  const g = parseInt(hex.slice(3, 5), 16) / 255;
-  const b = parseInt(hex.slice(5, 7), 16) / 255;
-  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+function luminance(color: Rgb): number {
+  const [r, g, b] = linear(color);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function contrastRatio(a: string, b: string): number {
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+function contrast(a: Rgb, b: Rgb): number {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y) as [number, number];
+  return (high + 0.05) / (low + 0.05);
 }
 
-describe('theme presets', () => {
-  it('ships at least 6 built-in themes', () => {
-    expect(BUILTIN_THEMES.length).toBeGreaterThanOrEqual(6);
+/** Perceived difference: OKLab distance x 100. Below about 15, two colors are easy to confuse. */
+function difference(a: Rgb, b: Rgb): number {
+  const lab = (color: Rgb): Rgb => {
+    const [r, g, bl] = linear(color);
+    const l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0515 * bl);
+    const m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * bl);
+    const s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * bl);
+    return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+  };
+  const other = lab(b);
+  return 100 * Math.hypot(...lab(a).map((value, i) => value - other[i]!));
+}
+
+describe.each(BUILTIN_THEMES)('theme $id', ({ tokens }) => {
+  const color = (name: string) => rgb(tokens[`--color-terminal-${name}` as keyof typeof tokens]);
+
+  it('sets every token, and nothing else', () => {
+    expect(Object.keys(tokens).sort()).toEqual([...THEME_TOKENS].sort());
+    for (const value of Object.values(tokens)) expect(value).toMatch(/^#[0-9a-f]{6}$/);
   });
 
-  it('uses unique ids', () => {
-    const ids = BUILTIN_THEMES.map((t) => t.id);
-    expect(new Set(ids).size).toBe(ids.length);
+  it('is dark', () => {
+    expect(luminance(color('bg'))).toBeLessThan(0.02);
   });
 
-  for (const theme of BUILTIN_THEMES) {
-    describe(`theme: ${theme.id}`, () => {
-      it('declares every required token as #rrggbb', () => {
-        for (const key of TOKEN_KEYS) {
-          expect(theme.tokens).toHaveProperty(key);
-          expect(theme.tokens[key as keyof typeof theme.tokens]).toMatch(HEX);
-        }
-      });
+  it('keeps all text readable (WCAG AA, 4.5:1)', () => {
+    for (const background of ['bg', 'surface', 'surface-2']) {
+      for (const text of ['text', 'muted', 'accent', 'cyan', 'error']) {
+        expect(contrast(color(text), color(background)), `${text} on ${background}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    for (const status of ['green', 'amber', 'error', 'muted']) {
+      expect(contrast(color(status), tint(color(status), color('surface'))), `${status} badge`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 
-      it('is dark-mode (bg luminance < 0.18)', () => {
-        expect(relativeLuminance(theme.tokens['--color-terminal-bg'])).toBeLessThan(0.18);
-      });
-
-      it('exposes a dark themeColor meta', () => {
-        expect(theme.themeColor).toMatch(HEX);
-        expect(relativeLuminance(theme.themeColor)).toBeLessThan(0.18);
-      });
-
-      it('keeps text/bg contrast >= 4.5:1 (WCAG AA)', () => {
-        const ratio = contrastRatio(
-          theme.tokens['--color-terminal-text'],
-          theme.tokens['--color-terminal-bg'],
-        );
-        expect(ratio).toBeGreaterThanOrEqual(4.5);
-      });
-    });
-  }
-
-  it('sprawl preset matches the current global.css defaults byte-for-byte', () => {
-    expect(sprawlTheme.tokens).toEqual({
-      '--color-terminal-bg': '#0a0a0a',
-      '--color-terminal-surface': '#111111',
-      '--color-terminal-surface-2': '#151515',
-      '--color-terminal-border': '#2a2a2a',
-      '--color-terminal-text': '#e6e6e6',
-      '--color-terminal-muted': '#9a9a9a',
-      '--color-terminal-green': '#00ff41',
-      '--color-terminal-amber': '#ffb000',
-      '--color-terminal-cyan': '#00d4ff',
-      '--color-terminal-error': '#ff4d4f',
-    });
+  it('keeps ok, warning, error and inactive tellable apart', () => {
+    const states = ['green', 'amber', 'error', 'muted'];
+    for (const [i, a] of states.entries()) {
+      for (const b of states.slice(i + 1)) expect(difference(color(a), color(b)), `${a} vs ${b}`).toBeGreaterThanOrEqual(15);
+    }
   });
 });
 
-describe('theme resolver', () => {
-  it('listThemes returns all themes in order', () => {
-    expect(listThemes()).toHaveLength(BUILTIN_THEMES.length);
-    expect(listThemes()[0]?.id).toBe('sprawl');
+describe('theme list', () => {
+  it('has unique ids, and falls back to the default', () => {
+    expect(new Set(BUILTIN_THEMES.map(({ id }) => id)).size).toBe(BUILTIN_THEMES.length);
+    expect(resolveTheme('ember').id).toBe('ember');
+    for (const id of ['nope', null, undefined]) expect(resolveTheme(id).id).toBe('sprawl');
   });
 
-  it('defaults to sprawl for unknown ids', () => {
-    expect(resolveTheme('nope').id).toBe(DEFAULT_THEME_ID);
+  it('matches the defaults in global.css', () => {
+    const css = readFileSync('src/styles/global.css', 'utf8');
+    const defaults = Object.fromEntries([...css.matchAll(/^ {2}(--color-terminal-[\w-]+): (#\w+);/gm)].map(([, name, value]) => [name, value]));
+    expect(defaults).toEqual(resolveTheme().tokens);
   });
 
-  it('defaults to sprawl for null/undefined', () => {
-    expect(resolveTheme(null).id).toBe(DEFAULT_THEME_ID);
-    expect(resolveTheme(undefined).id).toBe(DEFAULT_THEME_ID);
-    expect(resolveTheme().id).toBe(DEFAULT_THEME_ID);
-  });
-
-  it('resolves known themes correctly', () => {
-    expect(resolveTheme('cyberpunk').id).toBe('cyberpunk');
-    expect(resolveTheme('midnight').id).toBe('midnight');
+  it('matches the ids that `npm run ops -- theme` accepts', () => {
+    const script = readFileSync('scripts/cs-ops.sh', 'utf8');
+    expect(/^THEME_IDS="(.*)"$/m.exec(script)?.[1]?.split(' ')).toEqual(BUILTIN_THEMES.map(({ id }) => id));
   });
 });

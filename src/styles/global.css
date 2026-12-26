@@ -2,8 +2,8 @@
 
 /*
  * Design system
- * - Color: only the 10 --color-terminal-* tokens (themes override them at
- *   runtime). Every tint is derived with color-mix() so all presets apply
+ * - Color: only the --color-terminal-* tokens, described in
+ *   config/themes/types.ts. Green, amber and error mean status, nothing else. Every tint is derived with color-mix() so all presets apply
  *   fully; never hard-code a preset's RGB here.
  * - Type: sans for headings/prose, mono for data. Numbers are tabular.
  * - Spacing: 4 / 8 / 12 / 16 / 24 / 32 px. Status color appears only on
@@ -16,9 +16,10 @@
   --color-terminal-border: #2a2a2a;
   --color-terminal-text: #e6e6e6;
   --color-terminal-muted: #9a9a9a;
+  --color-terminal-accent: #00ff41;
+  --color-terminal-cyan: #00d4ff;
   --color-terminal-green: #00ff41;
   --color-terminal-amber: #ffb000;
-  --color-terminal-cyan: #00d4ff;
   --color-terminal-error: #ff4d4f;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -32,7 +33,7 @@ html {
 body {
   background:
     radial-gradient(circle at 15% -10%, color-mix(in srgb, var(--color-terminal-cyan) 7%, transparent), transparent 45%),
-    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--color-terminal-green) 6%, transparent), transparent 40%),
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--color-terminal-accent) 6%, transparent), transparent 40%),
     var(--color-terminal-bg);
   background-attachment: fixed;
   color: var(--color-terminal-text);
@@ -151,6 +152,11 @@ footer a {
   gap: 6px;
 }
 
+/* Room for "just now", so the header does not rewrap as the clock ticks. */
+#kpi-updated {
+  min-width: 8ch;
+}
+
 .kpis dt {
   color: var(--color-terminal-muted);
   font-family: var(--font-sans);
@@ -188,7 +194,7 @@ footer a {
 }
 
 .section-nav a[aria-current] {
-  border-bottom-color: var(--color-terminal-green);
+  border-bottom-color: var(--color-terminal-accent);
   color: var(--color-terminal-text);
 }
 
@@ -558,6 +564,12 @@ h4 {
   padding: 4px 12px;
   border: 1px solid color-mix(in srgb, var(--color-terminal-muted) 55%, var(--color-terminal-border));
   border-radius: 6px;
+  background: var(--color-terminal-surface-2);
+  color: var(--color-terminal-text);
+}
+
+/* Some browsers draw the open list with their own light colors. */
+.input option {
   background: var(--color-terminal-surface-2);
   color: var(--color-terminal-text);
 }

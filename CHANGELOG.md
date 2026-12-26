@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [0.70.0 «Clear Signal»] - Unreleased
+## [0.70.0 «Clear Signal»] - 2026-12-25
 
 _Every gateway read was checked against a live OpenClaw 2026.12.21. Several panels had been reading fields the gateway does not send, so they were empty or wrong. They now work, the dashboard leads with what is broken, and there is less code. The version skips 0.69._
 
@@ -28,6 +28,8 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - One slow gateway call (up to 4.4 s) held back every panel, and every gateway event re-ran all 19 reads.
 - In `insecure` mode the operator's live stream was cut every 60 seconds.
 - Browsers were not told when the gateway connection dropped.
+- **Themes:** in Ember, ok, warning and error were three shades of orange; in Mono, warnings looked inactive; in Cyberpunk, ok was pink, close to the error color. Green, amber and red now mean the same in all six themes, and each theme has its own accent color.
+- A saved theme could flash the default colors while the page loaded. It now applies before the first paint, and in other open tabs.
 
 ### Security
 
@@ -63,6 +65,7 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 
 - A mock gateway that speaks the real protocol. The gateway service is tested over a live socket and counts toward coverage.
 - End-to-end tests run the production build in all three access modes, including operator login, and fail on any console or CSP error.
+- Every theme is checked for readable text and for status colors that are easy to tell apart.
 
 ## [0.68.0 «Clean Sweep»] - 2026-11-29
 

@@ -5,7 +5,7 @@
  */
 import ThemeSwitcher from './ThemeSwitcher.astro';
 import { activeTheme } from '../config/site';
-import { listThemes } from '../config/themes';
+import { BUILTIN_THEMES } from '../config/themes/presets';
 import { visibleSections } from '../lib/dashboard/panels';
 
 interface Props {
@@ -23,7 +23,7 @@ const kpis = [['agents', 'Agents'], ['channels', 'Channels'], ['jobs', 'Jobs'], 
 
 <header class="site-header">
   <div class="header-row">
-    <p class="brand"><span class="text-terminal-green">ClawSprawl</span> <span class="dim">/</span> {title}</p>
+    <p class="brand"><span class="text-terminal-accent">ClawSprawl</span> <span class="dim">/</span> {title}</p>
 
     <dl class="kpis" aria-label="Fleet summary">
       <div><dt class="sr-only">Fleet</dt><dd id="fleet-status"><span class="status-badge status-muted">waiting</span></dd></div>
@@ -31,7 +31,7 @@ const kpis = [['agents', 'Agents'], ['channels', 'Channels'], ['jobs', 'Jobs'], 
     </dl>
 
     <div class="header-actions">
-      <ThemeSwitcher themes={listThemes()} activeId={theme.id} />
+      <ThemeSwitcher themes={BUILTIN_THEMES} activeId={theme.id} />
       {insecureModeEnabled ? (
         <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: anyone who can reach this page sees the operator view"><span aria-hidden="true">▲</span>no login</span>
       ) : privateViewEnabled ? (

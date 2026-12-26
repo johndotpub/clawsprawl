@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { OPERATOR_TOKEN, URLS } from '../../playwright.config';
+import { resolveTheme } from '../../src/config/themes';
+import { BUILTIN_THEMES } from '../../src/config/themes/presets';
 
 /** Fail a test on any page error or console error, CSP violations included. */
 function watchErrors(page: Page): string[] {
@@ -107,18 +109,49 @@ test.describe('operator login', () => {
 });
 
 test.describe('themes', () => {
-  test('switch, persist, and ignore an unknown stored theme', async ({ page }) => {
-    await page.goto(URLS.public);
-    const root = page.locator('html');
-    await expect(root).toHaveAttribute('data-cs-theme', 'sprawl');
-    for (const theme of ['cyberpunk', 'midnight', 'ember', 'mono', 'slate']) {
-      await page.locator('#cs-theme-select').selectOption(theme);
-      await expect(root).toHaveAttribute('data-cs-theme', theme);
+  const background = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+  const toRgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
+  test('every theme recolors the whole page', async ({ page }) => {
+    await page.goto(URLS.insecure);
+    const badge = page.locator('#panel-channels .status-ok').first();
+    await expect(badge).toBeVisible();
+    for (const { id, tokens } of BUILTIN_THEMES) {
+      await page.locator('#cs-theme-select').selectOption(id);
+      await expect(page.locator('html')).toHaveCSS('background-color', toRgb(tokens['--color-terminal-bg']));
+      await expect(page.locator('.panel').first()).toHaveCSS('background-color', toRgb(tokens['--color-terminal-surface']));
+      await expect(page.locator('.brand > span').first()).toHaveCSS('color', toRgb(tokens['--color-terminal-accent']));
+      await expect(badge).toHaveCSS('color', toRgb(tokens['--color-terminal-green']));
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', tokens['--color-terminal-bg']);
     }
-    await page.reload();
-    await expect(root).toHaveAttribute('data-cs-theme', 'slate');
+  });
+
+  test('a saved theme applies before the first paint, and in other tabs', async ({ page, context }) => {
+    await page.goto(URLS.public);
+    const other = await context.newPage();
+    await other.goto(URLS.public);
+    await page.locator('#cs-theme-select').selectOption('slate');
+    await expect(other.locator('#cs-theme-select')).toHaveValue('slate');
+
+    // Hold back the app's scripts: the theme must not depend on them.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/_astro/*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(URLS.public, { waitUntil: 'commit' });
+    await expect(page.locator('.site-header')).toBeVisible();
+    expect(await background(page)).toBe(toRgb(resolveTheme('slate').tokens['--color-terminal-bg']));
+    release();
+  });
+
+  test('the server default applies, also when the saved theme is unknown', async ({ page }) => {
+    await page.goto(URLS.token);
+    await expect(page.locator('#cs-theme-select')).toHaveValue('ember');
     await page.evaluate(() => localStorage.setItem('clawsprawl:theme', 'nope'));
     await page.reload();
-    await expect(root).toHaveAttribute('data-cs-theme', 'sprawl');
+    await expect(page.locator('html')).toHaveAttribute('data-cs-theme', 'ember');
+    await expect(page.locator('#cs-theme-select')).toHaveValue('ember');
   });
 });

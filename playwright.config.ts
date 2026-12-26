@@ -9,7 +9,7 @@ const GATEWAY_PORT = 18790;
 export const OPERATOR_TOKEN = 'e2e-operator-token';
 export const URLS = { public: 'http://127.0.0.1:4401', token: 'http://127.0.0.1:4402', insecure: 'http://127.0.0.1:4403' };
 
-const app = (mode: keyof typeof URLS) => ({
+const app = (mode: keyof typeof URLS, theme = '') => ({
   command: 'npm run start',
   url: URLS[mode],
   reuseExistingServer: false,
@@ -17,6 +17,7 @@ const app = (mode: keyof typeof URLS) => ({
     HOST: '127.0.0.1',
     PORT: new URL(URLS[mode]).port,
     CLAWSPRAWL_MODE: mode,
+    PUBLIC_CLAWSPRAWL_THEME: theme,
     CLAWSPRAWL_PRIVATE_TOKEN: OPERATOR_TOKEN,
     OPENCLAW_GATEWAY_TOKEN: 'mock',
     OPENCLAW_GATEWAY_WS_URL: `ws://127.0.0.1:${GATEWAY_PORT}/ws`,
@@ -38,7 +39,7 @@ export default defineConfig({
   webServer: [
     { command: `node tests/support/mock-gateway.mjs ${GATEWAY_PORT}`, url: `http://127.0.0.1:${GATEWAY_PORT}`, reuseExistingServer: false },
     app('public'),
-    app('token'),
+    app('token', 'ember'),
     app('insecure'),
   ],
 });
