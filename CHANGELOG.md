@@ -4,23 +4,95 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [Unreleased]
+## [0.70.0 «Clear Signal»] - 2026-12-25
+
+_Every gateway read was checked against a live OpenClaw 2026.12.21. Several panels had been reading fields the gateway does not send, so they were empty or wrong. They now work, the dashboard leads with what is broken, and there is less code. The version skips 0.69._
+
+### ⚠️ Breaking
+
+- **Node.js 26.15.1 or later is required.** Every earlier 26.x release has a critical memory-corruption flaw in `JSON.parse` (CVE-2026-143945), and ClawSprawl parses JSON from the network.
+- **`/api/private/dashboard.json` has a new shape** (see `src/lib/dashboard/snapshot.ts`). The public payload keeps its shape.
+- **Removed:** `/api/dashboard.json`, `/api/events` and `/api/health.json`, which only answered `410 Gone`, and the npm scripts `preview`, `astro`, `qa`, `tmux:up`, `profile:local:init`, `lint:shell`, `test:unit:coverage`, `test:docs:coverage`, `test:e2e:coverage` and `audit:prod`. `npm run ops` still covers profiles and tmux.
+- **Removed profile fields:** `heroTag`, `statGateway` and `statAccess`, deprecated in 0.68. Delete them from local profiles.
+
+### Fixed
+
+- **`npm run start` and the container image did not start.** Both passed Node a flag that does not exist (`--allow-fs`). CI now boots the built image.
+- **`.env` was ignored** by `npm run dev` and `npm run start`.
+- **`.env.example` recommended a client identity the gateway always refuses**, and the docs approved devices by the wrong id.
+- **Live session events never arrived:** the server did not call `sessions.subscribe`. Live update notices were read from the wrong place too.
+- **Audit trail** was always empty, **provider quotas** never showed usage, and **node names** never appeared: all three read the wrong fields.
+- **Token usage** covered one agent. It now covers all of them.
+- **Scheduled jobs** hid disabled jobs, and showed `n/a` for interval and one-time schedules.
+- **Memory** reported a failure when embeddings had simply not been checked. **Channels** that do not report a connection state read as disconnected, and unconfigured channels counted as outages.
+- One slow gateway call (up to 4.4 s) held back every panel.
+- In `insecure` mode the operator's live stream was cut every 60 seconds.
+- Browsers were not told when the gateway connection dropped.
+- The container ignored `docker stop` until Docker killed it.
+- The container's health check depended on the gateway's data. It now checks only this process.
+- A gateway that accepted connections without answering held every request for 30 seconds, and visitors triggered a new connect each time while pairing was pending.
+- **After about 8 minutes without a gateway, the dashboard stopped retrying** until it was restarted. It now retries for as long as it takes, and says what is wrong meanwhile.
+- **The operator view could say "all clear" after losing contact.** Lost contact is now the first item under Needs attention, with the age of the data on screen.
+- Channels that run without a connection read as up, and channels switched off on purpose read as down.
+- Sessions stopped at 100, the gateway's default page size. The limit is now 500.
+- After a login lockout, a single typo locked the address again. Failures are now forgotten after a login or once the lockout ends.
+- Updates no longer clear selected text or move the live feed while you read it.
+- **Accessibility:** charts are visible in high contrast mode, only panels that scroll are tab stops, the current section is announced, and screen readers no longer hear every busy agent.
+- **Themes:** in Ember, ok, warning and error were three shades of orange; in Mono, warnings looked inactive; in Cyberpunk, ok was pink, close to the error color. Green, amber and red now mean the same in all six themes, and each theme has its own accent color.
+- A saved theme could flash the default colors while the page loaded. It now applies before the first paint, and in other open tabs.
+
+### Performance
+
+- Under a steady stream of events, the page redraws at most 4 times a second instead of once per event. At 300 events a second that cut main thread use from 98% to 4%.
+- The gateway is asked far less: every event used to re-run all 19 reads. Events now re-run only the fast ones, at most every 5 seconds while they keep coming, and not at all with no page open.
+- HTML and JSON are compressed. With 200 sessions, a snapshot went from 115 KB to 10 KB.
 
 ### Security
 
-- **Cleared the advisories that had re-broken the audit gate on `main`.** `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server) and `semver` 7.8.5 → 7.8.6 (GHSA-rfgr-cjwv-66j6, ReDoS), plus `css-what` 8, `css-select` 7 and `domutils` 4.1.2 for the parser and traversal denial-of-service advisories under `astro` → `svgo`. Production and full-tree audits are back to **0 vulnerabilities**.
-- `css-select`, `css-what`, `domutils` and `semver` are pinned through `overrides`. The first two are a major ahead of what `svgo` 4.1.0 requests, so drop them once `svgo` catches up.
+- `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server), `semver` 7.8.6, and patched `css-what`, `css-select` and `domutils`. Production and full-tree audits: **0 vulnerabilities**.
+- A refused connection to a configured gateway was retried against `127.0.0.1:18789`, sending the token to whatever listens there. The fallback now applies only to the built-in default.
+- Gateway text is escaped by one HTML template instead of by hand in each renderer.
+- A login request could hold up to 1 GB in memory. Request bodies are now limited to 16 KB.
+- A browser that stopped reading the live stream made the server buffer without limit. Streams now end after 2 MB, and working browsers reconnect at once.
+- Other sites can no longer show the dashboard in a frame. HSTS no longer covers subdomains or asks for preloading, which was not this app's decision to make.
+- The live feed no longer sends raw gateway events to the operator's browser. They could contain message text and file paths. It now gets named fields only.
+- Raw session, job, channel and usage rows are cut to an allowlist before they reach the operator's browser.
 
 ### Added
 
-- `npm run typecheck:native` type-checks the `.ts` sources with TypeScript 7.1.2 and is part of `qa:strict`. It is installed beside TypeScript 6 as `@typescript/native`, because `astro check` and `typescript-eslint` still need the TypeScript 6 API.
+- **Needs attention:** failing and switched-off jobs, undelivered results, backups, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
+- **Alerts:** set `CLAWSPRAWL_ALERT_WEBHOOK_URL` to hear about problems in Discord, n8n or any webhook, when they start and when they end.
+- **`/healthz` and `/readyz`** for container and uptime checks.
+- **Recent runs** of each job, to tell a flaky one from a broken one. OpenClaw returns the last 200 runs across all jobs, so a very busy job can crowd out a quiet one.
+- **Backups:** last good backup, size and next run, with a warning when one fails, is overdue or was not copied off the host.
+- **Wall view:** `/?wall` shows status, problems, channels and agents in large type.
+- The browser tab shows trouble in its title and icon, and each problem links to its panel.
+- Sessions say why they failed and what they wait for. **Where tokens go** lists the most expensive ones.
+- **Gateway:** CPU, memory, disk, event loop, and six-hour trends. Nodes have a load trend too. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
+- Sessions show model and context use, running first. Jobs show duration, failure streak and next run. Usage has a 30-day chart with cost.
+- The live feed starts with recent events instead of empty.
+- Connection problems name their cause and the exact command that fixes them. A dashboard waiting for approval connects by itself once approved.
+- `npm run demo`: the operator view on sample data, with no gateway.
+- Theme and profile can be set when a container starts, not only at build time.
+- `npm run typecheck:native` checks `.ts` files with TypeScript 7.1.2, installed beside TypeScript 6 as `@typescript/native`.
 
-### Changed: Dependencies
+### Changed
 
-- Production: `astro` 7.4.13 → 7.5.3, `@astrojs/node` 11.1.14 → 11.2.2, `@fontsource/jetbrains-mono` 5.3.0 → 5.3.1.
-- Dev: `@playwright/test` 1.65.1 → 1.66.1, `eslint` 10.16.0 → 10.17.0, `@typescript-eslint/*` 8.74.0 → 8.77.0, `@types/node` 26.6.11 → 26.6.12, `minimatch` 11.0.9 → 11.0.26, `cross-spawn` 7.0.6 → 7.1.2.
-- Container: `chainguard/node` base image digest `aaf2e52` → `0025951` (all four stages).
-- `tsconfig.json`: the `@/*` path is now relative (`./src/*`), which TypeScript 7 requires.
+- The public view is a single-screen status page. The operator view uses tables, and marks the current section in its navigation. The header no longer covers small screens.
+- Event filters: 11 groups behind one control instead of 20 checkboxes, with keepalive traffic hidden at first.
+- `npm run setup:device` prints lines you can paste into `.env`.
+- Dependencies: `astro` 7.5.3, `@astrojs/node` 11.2.2, `eslint` 10.17.0, `@typescript-eslint/*` 8.77.0, `@playwright/test` 1.66.1, and a current `chainguard/node` image. `overrides` went from 17 entries to the 3 that still do something: `css-select`, `css-what` and `domutils`, until `svgo` catches up.
+
+### Removed
+
+- The Skill Proposals panel (OpenClaw retired its method) and the memory "dreaming" rows (no longer reported).
+- 2,800 lines of finished plans and research notes. The docs are now the README and three guides, checked against the code by a test.
+
+### Testing
+
+- A mock gateway that speaks the real protocol. The gateway service is tested over a live socket and counts toward coverage.
+- End-to-end tests run the production build in all three access modes, including operator login, and fail on any console or CSP error.
+- Every theme is checked for readable text and for status colors that are easy to tell apart.
 
 ## [0.68.0 «Clean Sweep»] - 2026-11-29
 

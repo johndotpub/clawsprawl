@@ -1,875 +1,448 @@
 /**
  * Server-side gateway service singleton.
  *
- * Maintains a persistent WebSocket connection to the OpenClaw gateway, caches the
- * latest RPC results, and exposes methods for Astro API routes to retrieve
- * pre-normalized dashboard data. The WS carries RPC responses + broadcast events
- * (tick, health, presence, agent, session.message, etc.). The gateway token is
- * read from the server-side `OPENCLAW_GATEWAY_TOKEN` env var — it is NEVER exposed
- * to the browser.
- *
- * Note: prior versions maintained a dual-stream (WS + SSE) architecture via
- * `GET /event` on the gateway HTTP API. That SSE endpoint never existed in the
- * canonical gateway surface — the event bus is WebSocket-only. The SSE client
- * was retired in v0.43.0; all event ingestion now flows through `onEvent`.
+ * Holds one WebSocket connection to the OpenClaw gateway, caches normalized
+ * RPC results, and fans gateway events out to browser SSE streams. The
+ * gateway token stays in this process: browsers only talk to our API routes.
  *
  * @module server-service
  */
-
+import * as normalize from "../dashboard/adapters";
+import { describeEvent, type FeedEvent } from "../dashboard/events";
+import { startAlerts } from "../server/alerts";
+import { emptySnapshot, type DashboardSnapshot, type ScopeHint } from "../dashboard/snapshot";
 import { GatewayClient } from "./client";
-import {
-  normalizeAgents,
-  normalizeAuditTimeline,
-  normalizeChannelsStatus,
-  normalizeCronJobs,
-  normalizeCronRuns,
-  normalizeCronScheduler,
-  normalizeHealth,
-  normalizeMemoryStatus,
-  normalizeModels,
-  normalizeNodeFleet,
-  normalizePresence,
-  normalizeSessions,
-  normalizeSkillProposals,
-  normalizeSkillsStatus,
-  normalizeStatus,
-  normalizeToolsCatalog,
-  normalizeUsageCost,
-  normalizeUsageStatus,
-  normalizeUsageTimeseries,
-  countSessionsByAgent,
-} from "../dashboard/adapters";
-import type { EventFrame, ConnectionState, HelloOk } from "./types";
-import type {
-  AuditTimelineEntry,
-  NodeFleetEntry,
-  SkillProposalEntry,
-  UsageTimeseriesEntry,
-} from "./types";
 import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
-import {
-  DASHBOARD_CAPABILITIES,
-} from "./capabilities";
+import type { EventFrame, HelloOk } from "./types";
 
-/** Parse comma-separated gateway scopes from env into a trimmed array. */
+interface ReadRpc {
+  method: string;
+  field: keyof DashboardSnapshot;
+  normalize: (raw: unknown) => unknown;
+  params?: Record<string, unknown>;
+  /** Served by the gateway but missing from `features.methods`. */
+  unlisted?: boolean;
+}
+
 /**
- * Every read RPC the dashboard polls: `[method, snapshot field, normalizer]`.
- * Adding a panel's data source is one row here plus its field on
- * {@link DashboardSnapshot}.
+ * Every read RPC the dashboard polls. Adding a data source is one row here
+ * plus its field in snapshot.ts.
+ *
+ * Fast reads describe what is happening now and re-run on gateway events.
+ * Slow reads are inventories, or calls the gateway takes seconds to answer
+ * (`doctor.memory.status` was measured at 3.5 to 4.4 s); they run on the
+ * interval only, so they can never hold up live panels.
  */
-const READ_RPCS: ReadonlyArray<readonly [string, string, (raw: unknown) => unknown]> = [
-  ["status", "status", (d) => normalizeStatus(d as Record<string, unknown>)],
-  ["agents.list", "agents", normalizeAgents],
-  ["sessions.list", "sessions", normalizeSessions],
-  ["cron.list", "cronJobs", normalizeCronJobs],
-  ["cron.runs", "cronRuns", normalizeCronRuns],
-  ["cron.status", "cronScheduler", normalizeCronScheduler],
-  ["models.list", "models", normalizeModels],
-  ["health", "health", (d) => normalizeHealth(d as Record<string, unknown>)],
-  ["system-presence", "presence", normalizePresence],
-  ["usage.cost", "usageCost", normalizeUsageCost],
-  ["usage.status", "usageStatus", normalizeUsageStatus],
-  ["sessions.usage.timeseries", "usageTimeseries", normalizeUsageTimeseries],
-  ["tools.catalog", "toolsCatalog", normalizeToolsCatalog],
-  ["skills.status", "skillsStatus", normalizeSkillsStatus],
-  ["skills.proposals.list", "skillProposals", normalizeSkillProposals],
-  ["channels.status", "channelsStatus", normalizeChannelsStatus],
-  ["doctor.memory.status", "memoryStatus", normalizeMemoryStatus],
-  ["node.list", "nodeFleet", normalizeNodeFleet],
-  ["audit.activity.list", "auditTimeline", normalizeAuditTimeline],
+export const FAST_READS: ReadRpc[] = [
+  { method: "status", field: "status", normalize: normalize.normalizeStatus },
+  { method: "health", field: "health", normalize: normalize.normalizeHealth },
+  { method: "channels.status", field: "channels", normalize: normalize.normalizeChannels },
+  { method: "agents.list", field: "agents", normalize: normalize.normalizeAgents },
+  // The gateway returns 100 rows unless asked for more.
+  { method: "sessions.list", field: "sessions", normalize: normalize.normalizeSessions, params: { limit: 500 } },
+  { method: "cron.list", field: "cronJobs", normalize: normalize.normalizeCronJobs, params: { includeDisabled: true, limit: 200 } },
+  { method: "cron.runs", field: "jobRuns", normalize: normalize.normalizeJobRuns, params: { scope: "all", view: "summary", limit: 200 } },
+  { method: "cron.status", field: "scheduler", normalize: normalize.normalizeScheduler },
+  { method: "system.info", field: "system", normalize: normalize.normalizeSystem },
+  { method: "diagnostics.lanes", field: "lanes", normalize: normalize.normalizeLanes },
+  { method: "system-presence", field: "presence", normalize: normalize.normalizePresence },
+  { method: "node.list", field: "nodes", normalize: normalize.normalizeNodes },
+  { method: "audit.activity.list", field: "audit", normalize: normalize.normalizeAudit },
 ];
 
-/**
- * Read methods the gateway serves but never lists in `features.methods`, so
- * the advertised-surface gate would skip them forever. Called anyway; a
- * gateway lacking one answers UNKNOWN_METHOD, which resolves to null.
- */
-const UNADVERTISED_READ_METHODS = new Set(["sessions.usage.timeseries"]);
+export const SLOW_READS: ReadRpc[] = [
+  { method: "systems.history", field: "systemHistory", normalize: normalize.normalizeSystemHistory, params: { windowMs: 6 * 60 * 60 * 1000 } },
+  { method: "usage.cost", field: "usage", normalize: normalize.normalizeUsage, params: { agentScope: "all" } },
+  { method: "sessions.usage", field: "breakdown", normalize: normalize.normalizeBreakdown, params: { range: "30d", agentScope: "all", sort: "cost", sortDirection: "desc", limit: 10 }, unlisted: true },
+  { method: "usage.status", field: "quotas", normalize: normalize.normalizeQuotas },
+  { method: "models.list", field: "models", normalize: normalize.normalizeModels },
+  { method: "models.authStatus", field: "modelAuth", normalize: normalize.normalizeModelAuth },
+  { method: "mcp.authStatus", field: "mcpAuth", normalize: normalize.normalizeMcpAuth },
+  { method: "tools.catalog", field: "tools", normalize: normalize.normalizeTools },
+  { method: "skills.status", field: "skills", normalize: normalize.normalizeSkills },
+  { method: "doctor.memory.status", field: "memory", normalize: normalize.normalizeMemory },
+  { method: "backup.status", field: "backups", normalize: normalize.normalizeBackups },
+];
 
-/**
- * Run activity of one session row: `true` running, `false` idle, `undefined`
- * unknown. `hasActiveRun` is authoritative; a present `activeRunIds` array
- * is the exact set (empty proves idle); `null`/omitted means unavailable.
- */
-function isSessionRunning(row: Record<string, unknown>): boolean | undefined {
-  if (typeof row.hasActiveRun === "boolean") return row.hasActiveRun;
-  if (Array.isArray(row.activeRunIds)) return row.activeRunIds.length > 0;
-  return undefined;
-}
+/** Keepalives and streaming output: no reason to re-read state. */
+const NO_REFRESH = /^(tick$|heartbeat$|chat$|agent$|model-run-output$|terminal\.|session\.(typing|narration|reaction)$|talk\.|ui\.command$|plugins\.install\.progress$)/;
 
-function parseGatewayScopes(value: string | undefined): string[] | undefined {
-  if (!value) return undefined;
-  const scopes = value
-    .split(",")
-    .map((scope) => scope.trim())
-    .filter((scope) => scope.length > 0);
-  return scopes.length > 0 ? scopes : undefined;
-}
-
-/**
- * Parse the negotiated max protocol version from env.
- *
- * OpenClaw `main` tracks protocol v5 (unreleased); the dashboard ships v4 by
- * default. When a v5 release ships, set `OPENCLAW_GATEWAY_MAX_PROTOCOL=5` to
- * negotiate v5 without a code change. Returns the integer for values >=
- * `MIN_PROTOCOL_VERSION`; returns `undefined` for non-numeric/empty/out-of-
- * range input, in which case the caller falls back to the compiled
- * `PROTOCOL_VERSION` via `options.maxProtocol ?? PROTOCOL_VERSION`.
- */
-export function parseMaxProtocol(
-  value: string | undefined,
-): number | undefined {
-  if (!value) return undefined;
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isSafeInteger(parsed) || parsed < MIN_PROTOCOL_VERSION) return undefined;
-  return parsed;
-}
-
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
-
-/** Server-side service configuration constants. */
 export const SERVICE_CONFIG = {
-  /** Interval between automatic RPC data refreshes (ms). Polls are reconciliation only; events drive real-time updates. */
-  REFRESH_INTERVAL_MS: 120_000,
-  /** Debounce window for event-driven cache invalidation (ms). */
-  EVENT_INVALIDATION_DEBOUNCE_MS: 500,
-  /** Retry delay after a retryable initial-connect failure without `retryAfterMs`. */
+  /** Reconciliation interval for every read. Events drive the fast ones in between. */
+  REFRESH_INTERVAL_MS: 60_000,
+  /** Events arriving within this window share one refresh. */
+  EVENT_DEBOUNCE_MS: 1_000,
+  /** Retry delay after a failed first connect without `retryAfterMs`. */
   INIT_RETRY_DELAY_MS: 5_000,
-  /** Maximum events retained in the server-side ring buffer. */
-  MAX_EVENTS: 500,
-  /** Default gateway WebSocket URL. */
+  /** Least time between refreshes while events keep coming. */
+  EVENT_REFRESH_GAP_MS: 5_000,
+  /** Longest a request waits for the first connect. */
+  FIRST_REQUEST_WAIT_MS: 1_500,
+  /** Events kept for replay when an operator opens the page. */
+  MAX_EVENTS: 200,
   DEFAULT_GATEWAY_URL: "ws://localhost:18789/ws",
-  /** Fallback gateway WebSocket URL. */
   FALLBACK_GATEWAY_URL: "ws://127.0.0.1:18789/ws",
-  /** Default gateway HTTP base URL (used for SSE and REST endpoints). */
+  /** Sent as the WebSocket `Origin`; nothing is fetched from it. */
   DEFAULT_GATEWAY_HTTP_URL: "http://127.0.0.1:18789",
 } as const;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/** Cached panel data served to browser via API routes. @internal */
-export interface DashboardSnapshot {
-  connectionState: ConnectionState;
-  lastUpdatedAt: string | null;
-  lastSuccessfulSnapshotAt: string | null;
-  stale: boolean;
-  reconnectCount: number;
-  errorCount: number;
-  agents: ReturnType<typeof normalizeAgents>;
-  sessions: ReturnType<typeof normalizeSessions>;
-  cronJobs: ReturnType<typeof normalizeCronJobs>;
-  cronRuns: ReturnType<typeof normalizeCronRuns>;
-  models: ReturnType<typeof normalizeModels>;
-  health: ReturnType<typeof normalizeHealth> | null;
-  status: ReturnType<typeof normalizeStatus> | null;
-  presence: ReturnType<typeof normalizePresence>;
-  usageCost: ReturnType<typeof normalizeUsageCost> | null;
-  usageStatus: ReturnType<typeof normalizeUsageStatus> | null;
-  toolsCatalog: ReturnType<typeof normalizeToolsCatalog> | null;
-  skillsStatus: ReturnType<typeof normalizeSkillsStatus> | null;
-  channelsStatus: ReturnType<typeof normalizeChannelsStatus> | null;
-  cronScheduler: ReturnType<typeof normalizeCronScheduler> | null;
-  memoryStatus: ReturnType<typeof normalizeMemoryStatus> | null;
-  sessionsByAgent: ReturnType<typeof countSessionsByAgent>;
-  serverVersion: string | null;
-  availableMethods: string[];
-  availableEvents: string[];
-  updateAvailable: {
-    currentVersion: string;
-    latestVersion: string;
-    channel: string;
-  } | null;
-  shutdown: { reason: string; restartExpectedMs?: number } | null;
-  /** Client-capability registry the gateway advertised (empty pre-2026.8 gateways). */
-  gatewayCapabilities: string[];
-  /** Per-method "requires scope X" hints from structured FORBIDDEN/MISSING_SCOPE errors. */
-  scopeHints: ScopeHint[];
-  /** Session keys with an active agent run — `activeRunIds` snapshot/delta events (omission = no change, null = none). */
-  activeRunIds: string[];
-  /** Usage/cost timeseries buckets from `sessions.usage.timeseries` (read-only panel). */
-  usageTimeseries: UsageTimeseriesEntry[] | null;
-  /** Node fleet rows from `node.list` (read-only panel). */
-  nodeFleet: NodeFleetEntry[] | null;
-  /** Audit timeline rows from `audit.activity.list` (read-only panel). */
-  auditTimeline: AuditTimelineEntry[] | null;
-  /** Skill proposal queue from `skills.proposals.list` (read-only private panel). */
-  skillProposals: SkillProposalEntry[] | null;
+function parseList(value: string | undefined): string[] | undefined {
+  const items = (value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  return items.length > 0 ? items : undefined;
 }
-
-/** A panel-visible hint that an RPC failed only for lack of operator scopes. */
-export interface ScopeHint {
-  method: string;
-  missingScopes: string[];
-}
-
-/** Listener for server-side events forwarded to browser SSE clients. @internal */
-export type ServerEventListener = (event: EventFrame) => void;
-
-/** Listener notified when the dashboard snapshot is refreshed. @internal */
-export type SnapshotUpdatedListener = () => void;
-
-// ---------------------------------------------------------------------------
-// Service class
-// ---------------------------------------------------------------------------
 
 /**
- * Server-side gateway integration service.
- *
- * This class is instantiated once per Astro server process and maintains the
- * persistent WebSocket connection to the OpenClaw gateway. Browser clients
- * never connect to the gateway directly — they consume data from Astro API
- * routes which read from this service's cache.
+ * `OPENCLAW_GATEWAY_MAX_PROTOCOL`: opt in to a newer wire protocol without a
+ * code change. Anything below the minimum, or not a number, is ignored.
  */
-export class GatewayServerService {
-  private client: GatewayClient;
-  private refreshTimer: ReturnType<typeof setInterval> | null = null;
-  private invalidationTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Pending retry after a retryable initial-connect failure. */
-  private initRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  private refreshInFlight = false;
-  /** A refresh was requested while one was in flight; run once more after. */
-  private refreshPending = false;
-  private reconnectCount = 0;
-  private errorCount = 0;
-  private eventBuffer: EventFrame[] = [];
-  private eventSeq = 0;
-  private eventListeners = new Set<ServerEventListener>();
-  private snapshotListeners = new Set<SnapshotUpdatedListener>();
-  private initialized = false;
-  private initializeInFlight: Promise<void> | null = null;
-  /** Per-method scope hints captured during the current refresh cycle. */
-  private scopeHints: ScopeHint[] = [];
+export function parseMaxProtocol(value: string | undefined): number | undefined {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isSafeInteger(parsed) && parsed >= MIN_PROTOCOL_VERSION ? parsed : undefined;
+}
 
-  /** Cached dashboard data. */
-  private cache: DashboardSnapshot = {
-    connectionState: "idle",
-    lastUpdatedAt: null,
-    lastSuccessfulSnapshotAt: null,
-    stale: true,
-    reconnectCount: 0,
-    errorCount: 0,
-    agents: [],
-    sessions: [],
-    cronJobs: [],
-    cronRuns: [],
-    models: [],
-    health: null,
-    status: null,
-    presence: [],
-    usageCost: null,
-    usageStatus: null,
-    toolsCatalog: null,
-    skillsStatus: null,
-    channelsStatus: null,
-    cronScheduler: null,
-    memoryStatus: null,
-    sessionsByAgent: new Map(),
-    serverVersion: null,
-    availableMethods: [],
-    availableEvents: [],
-    updateAvailable: null,
-    shutdown: null,
-    gatewayCapabilities: [],
-    scopeHints: [],
-    activeRunIds: [],
-    usageTimeseries: null,
-    nodeFleet: null,
-    auditTimeline: null,
-    skillProposals: null,
+/** PEM keys fit on one env line as `\n` escapes; turn them back into newlines. */
+function readPem(value: string | undefined): string | undefined {
+  return value?.replaceAll("\\n", "\n");
+}
+
+/** What the operator should do about a failed connect. Shown in the operator view. */
+export function describeConnectError(err: unknown): { code: string; hint: string } {
+  const error = (err ?? {}) as { code?: unknown; message?: unknown; details?: { code?: unknown; requestId?: unknown } };
+  const code = [error.details?.code, error.code].find((c): c is string => typeof c === "string") ?? "CONNECT_FAILED";
+  const requestId = typeof error.details?.requestId === "string" ? error.details.requestId : "<requestId>";
+  const hints: Record<string, string> = {
+    DEVICE_IDENTITY_REQUIRED: "The gateway needs a paired device. Run `npm run setup:device`, set the printed variables, then restart.",
+    PAIRING_REQUIRED: `Approve this dashboard on the gateway host: \`openclaw devices approve ${requestId}\`.`,
+    OPERATOR_ACCESS_DENIED: "This device has no operator role. Ask a gateway admin to grant operator.read.",
+    PROTOCOL_MISMATCH: "Unset CLAWSPRAWL_CLIENT_ID and CLAWSPRAWL_CLIENT_MODE. If they are unset, this gateway needs a different ClawSprawl version.",
+    GATEWAY_UNAVAILABLE: "Nothing answered at OPENCLAW_GATEWAY_WS_URL. Is the gateway running?",
   };
+  const message = typeof error.message === "string" ? error.message : "The gateway refused the connection.";
+  return { code, hint: hints[code] ?? message };
+}
+
+export type ServerEventListener = (event: FeedEvent) => void;
+export type SnapshotUpdatedListener = () => void;
+
+/** Call every listener; one that throws must not stop the others. */
+function emit<T extends unknown[]>(listeners: Set<(...args: T) => void>, ...args: T): void {
+  for (const listener of listeners) {
+    try {
+      listener(...args);
+    } catch (err) {
+      console.warn("[clawsprawl:server] listener failed:", err);
+    }
+  }
+}
+
+export class GatewayServerService {
+  private readonly client: GatewayClient;
+  private readonly cache = emptySnapshot();
+  private readonly eventListeners = new Set<ServerEventListener>();
+  private readonly snapshotListeners = new Set<SnapshotUpdatedListener>();
+  /** Methods refused for lack of a scope, by method. Cleared when a call succeeds. */
+  private readonly scopeHints = new Map<string, ScopeHint>();
+  /** Methods whose last call failed, so a standing failure is logged once. */
+  private readonly failing = new Set<string>();
+  /** Tiers with a refresh running, and whether another was requested meanwhile. */
+  private readonly inFlight = new Map<ReadRpc[], { again: boolean }>();
+  private events: FeedEvent[] = [];
+  /** Starts at the clock, so numbers keep rising across a server restart. */
+  private eventSeq = Date.now();
+  private refreshTimer?: ReturnType<typeof setInterval>;
+  private lastEventRefreshAt = 0;
+  private debounceTimer?: ReturnType<typeof setTimeout>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private initialized = false;
+  /** The first connect attempt, shared by every caller. */
+  private started?: Promise<void>;
 
   constructor() {
-    const gatewayUrl =
-      process.env.OPENCLAW_GATEWAY_WS_URL ?? SERVICE_CONFIG.DEFAULT_GATEWAY_URL;
-    const gatewayToken = process.env.OPENCLAW_GATEWAY_TOKEN ?? "";
-    const gatewayScopes = parseGatewayScopes(
-      process.env.OPENCLAW_GATEWAY_SCOPES,
-    );
-
+    const env = process.env;
     this.client = new GatewayClient({
-      url: gatewayUrl,
-      fallbackUrl: SERVICE_CONFIG.FALLBACK_GATEWAY_URL,
-      token: gatewayToken || undefined,
-      // Must be one of the gateway's canonical client ids (`gateway-client`,
-      // `webchat`, `cli`, ...). Do NOT default to `openclaw-control-ui`: that
-      // identity makes the gateway apply its Control UI build-mismatch guard
-      // (resolveControlUiBuildMismatch), which rejects any client whose
-      // buildId differs from the running gateway build. ClawSprawl is an
-      // external SSR integration and has no gateway buildId, so that guard can
-      // never pass — every connection fails with PROTOCOL_MISMATCH /
-      // "Control UI updated; reload this page". Confirmed against gateway
-      // 2026.10.7. `gateway-client` + mode `backend` is the correct identity.
-      clientId: process.env.CLAWSPRAWL_CLIENT_ID ?? "gateway-client",
-      clientMode: process.env.CLAWSPRAWL_CLIENT_MODE ?? "backend",
+      url: env.OPENCLAW_GATEWAY_WS_URL ?? SERVICE_CONFIG.DEFAULT_GATEWAY_URL,
+      // Only for the built-in default (`localhost` may resolve to IPv6). Never
+      // for a configured gateway: that would send its token somewhere else.
+      fallbackUrl: env.OPENCLAW_GATEWAY_WS_URL ? undefined : SERVICE_CONFIG.FALLBACK_GATEWAY_URL,
+      token: env.OPENCLAW_GATEWAY_TOKEN || undefined,
+      // Do NOT use `openclaw-control-ui`: the gateway then requires our build
+      // id to match its own bundled UI and rejects us with PROTOCOL_MISMATCH.
+      clientId: env.CLAWSPRAWL_CLIENT_ID ?? "gateway-client",
+      clientMode: env.CLAWSPRAWL_CLIENT_MODE ?? "backend",
       clientVersion: CLIENT_VERSION,
       clientDisplayName: "ClawSprawl Dashboard (SSR)",
       role: "operator",
-      scopes: gatewayScopes,
+      scopes: parseList(env.OPENCLAW_GATEWAY_SCOPES),
       reconnect: true,
-      origin:
-        process.env.OPENCLAW_GATEWAY_HTTP_URL ??
-        SERVICE_CONFIG.DEFAULT_GATEWAY_HTTP_URL,
-      deviceId: process.env.CLAWSPRAWL_DEVICE_ID,
-      devicePublicKey: process.env.CLAWSPRAWL_DEVICE_PUBLIC_KEY,
-      devicePrivateKey: process.env.CLAWSPRAWL_DEVICE_PRIVATE_KEY,
-      deviceToken: process.env.CLAWSPRAWL_DEVICE_TOKEN,
-      // Advertise only capabilities the dashboard implements. `agent-kind` opts
-      // into the typed `agents.list` roster (system vs agent rows); tool-events /
-      // session-scoped-events / usage-refreshing describe how events and usage
-      // panels are consumed (see src/lib/gateway/capabilities.ts).
-      caps: [...DASHBOARD_CAPABILITIES],
-      // Forward-compat: allow negotiating a newer wire protocol via env when a
-      // future OpenClaw release bumps protocol v5, without a code change.
-      maxProtocol: parseMaxProtocol(process.env.OPENCLAW_GATEWAY_MAX_PROTOCOL),
+      onReconnectError: (err) => this.reportConnectError(err),
+      origin: env.OPENCLAW_GATEWAY_HTTP_URL ?? SERVICE_CONFIG.DEFAULT_GATEWAY_HTTP_URL,
+      deviceId: env.CLAWSPRAWL_DEVICE_ID,
+      devicePublicKey: readPem(env.CLAWSPRAWL_DEVICE_PUBLIC_KEY),
+      devicePrivateKey: readPem(env.CLAWSPRAWL_DEVICE_PRIVATE_KEY),
+      deviceToken: env.CLAWSPRAWL_DEVICE_TOKEN,
+      // Advertise only what the dashboard implements.
+      caps: ["agent-kind", "tool-events", "session-scoped-events", "usage-refreshing"],
+      maxProtocol: parseMaxProtocol(env.OPENCLAW_GATEWAY_MAX_PROTOCOL),
     });
 
     this.client.onStateChange((state) => {
       this.cache.connectionState = state;
-      if (
-        state === "reconnecting" ||
-        state === "disconnected" ||
-        state === "error"
-      ) {
-        this.cache.stale = true;
+      if (state === "reconnecting") this.cache.reconnectCount += 1;
+      if (state === "error") this.cache.errorCount += 1;
+      if (state !== "connected") {
+        if (this.cache.lastSuccessfulSnapshotAt) this.cache.stale = true;
+        // Tell open pages at once: during an outage no refresh will.
+        if (this.initialized) emit(this.snapshotListeners);
+        return;
       }
-      if (state === "reconnecting") {
-        this.reconnectCount += 1;
-        this.cache.reconnectCount = this.reconnectCount;
-      }
-      if (state === "error") {
-        this.errorCount += 1;
-        this.cache.errorCount = this.errorCount;
-      }
-      if (state === "connected") {
-        this.reconnectCount = 0;
-        this.cache.reconnectCount = 0;
-        this.scheduleRefresh();
-        // On a reconnect (not the first connect, which initializeInternal
-        // owns), re-read hello-ok and refresh now rather than waiting for the
-        // next poll or event.
-        if (this.initialized && this.client.helloOk) {
-          this.applyHelloOk(this.client.helloOk);
-          void this.refreshData();
-        }
+      this.cache.reconnectCount = 0;
+      // Without this the gateway sends no `sessions.changed` or session messages.
+      void this.client.call("sessions.subscribe", {}).catch(() => {});
+      // The first connect is owned by connect(); later ones may reach a
+      // restarted or upgraded gateway, so re-read everything now.
+      if (this.initialized && this.client.helloOk) {
+        this.applyHelloOk(this.client.helloOk);
+        this.refreshAll();
       }
     });
 
     this.client.onEvent((event) => {
-      this.handleGatewayEvent(event);
-      this.pushEvent(event);
-      this.scheduleInvalidation();
+      this.applyEvent(event);
+      this.eventSeq += 1;
+      const stamped = { event: event.event, detail: describeEvent(event.payload), seq: this.eventSeq, receivedAt: Date.now() };
+      this.events = [...this.events, stamped].slice(-SERVICE_CONFIG.MAX_EVENTS);
+      emit(this.eventListeners, stamped);
+      if (!NO_REFRESH.test(event.event)) this.scheduleRefresh();
     });
   }
 
-  // --- Public API ---
-
-  /**
-   * Initialize the service: connect to the gateway and start polling.
-   * Safe to call multiple times — only the first call has effect.
-   *
-   * @returns A promise that resolves once the gateway connection and initial data refresh complete.
-   */
-  async initialize(): Promise<void> {
-    if (this.initialized) return;
-    if (this.initializeInFlight) {
-      await this.initializeInFlight;
-      return;
-    }
-
-    this.initializeInFlight = this.initializeInternal();
-    try {
-      await this.initializeInFlight;
-    } finally {
-      this.initializeInFlight = null;
-    }
+  /** Start once. Resolves after the first attempt; retries run in the background. */
+  initialize(): Promise<void> {
+    return (this.started ??= this.connect());
   }
 
-  /**
-   * Cache the handshake-derived fields (version, features, capabilities,
-   * snapshot presence/health/update). Runs on first connect and again on
-   * every reconnect, since a restarted gateway may be a different build.
-   */
-  private applyHelloOk(helloOk: HelloOk): void {
-    if (helloOk.server) {
-      this.cache.serverVersion = helloOk.server.version;
-      this.cache.status = normalizeStatus({
-        ok: true,
-        version: helloOk.server.version,
-        runtimeVersion: helloOk.server.version,
-        uptimeMs: helloOk.snapshot?.uptimeMs,
-      });
-    }
-
-    // The handshake snapshot describes the gateway we are connected to NOW:
-    // absent values clear the cache, so a reconnect to a different or
-    // upgraded gateway never keeps the previous one's health or update banner.
-    const snapshot = helloOk.snapshot;
-    if (snapshot) {
-      this.cache.presence = snapshot.presence ? normalizePresence(snapshot.presence) : [];
-      this.cache.health = snapshot.health ? normalizeHealth(snapshot.health) : null;
-      this.cache.updateAvailable = snapshot.updateAvailable ?? null;
-    }
-
-    this.cache.availableMethods = helloOk.features?.methods ?? [];
-    this.cache.availableEvents = helloOk.features?.events ?? [];
-    this.cache.gatewayCapabilities = helloOk.features?.capabilities ?? [];
-  }
-
-  /**
-   * Run one initialization attempt.
-   *
-   * Sets `initialized=true` only after the gateway handshake and first refresh
-   * complete successfully. If initialization fails, the service remains
-   * re-initializable on the next request.
-   */
-  private async initializeInternal(): Promise<void> {
-    try {
-      const helloOk = await this.client.connect();
-
-      this.applyHelloOk(helloOk);
-      await this.refreshData();
-
-      this.initialized = true;
-    } catch (err) {
-      // Surface an actionable hint when the gateway requires device pairing
-      // (OpenClaw 2026.7.2-beta.6+ enforces device identity for the control-ui
-      // operator client and grants no operator scopes to the reserved loopback
-      // `backend` path). Without a paired device the dashboard connects but every
-      // data RPC returns MISSING_SCOPE, so the dashboard renders empty.
-      const msg = err instanceof Error ? err.message : String(err);
-      if (
-        /CONTROL_UI_DEVICE_IDENTITY_REQUIRED|device identity/i.test(msg) ||
-        (process.env.CLAWSPRAWL_DEVICE_PUBLIC_KEY === undefined &&
-          /MISSING_SCOPE.*operator\.read/i.test(msg))
-      ) {
-        console.warn(
-          "[clawsprawl:server] gateway requires a paired operator device for operator.read. " +
-            "Generate a device identity with `npm run setup:device` and set " +
-            "CLAWSPRAWL_DEVICE_PUBLIC_KEY / CLAWSPRAWL_DEVICE_PRIVATE_KEY (and approve the " +
-            "pending pairing on the gateway with `openclaw devices approve <id>`).",
-        );
-      }
-      // OpenClaw >= 2026.9.7: the device is paired but holds no operator role.
-      // Not a credential problem, so retrying is fine once an admin grants it.
-      if ((err as { code?: unknown })?.code === "OPERATOR_ACCESS_DENIED" || /OPERATOR_ACCESS_DENIED/.test(msg)) {
-        console.warn(
-          "[clawsprawl:server] gateway denied operator access for this device. " +
-            "Ask a gateway admin to grant it an operator role (operator.read is enough).",
-        );
-      }
-      console.warn("[clawsprawl:server] gateway bootstrap failed:", err);
-      this.cache.connectionState = "error";
-      this.initialized = false;
-      this.scheduleInitRetry(err);
-    }
-  }
-
-  /**
-   * A retryable failure on the FIRST connect (e.g. UNAVAILABLE
-   * `startup-sidecars` while the gateway boots) gets one scheduled retry,
-   * honoring `retryAfterMs`. Without it the service waited for the next HTTP
-   * request to try again, so an unwatched dashboard never recovered. The
-   * client's own reconnect loop only starts after a first successful connect.
-   */
-  private scheduleInitRetry(err: unknown): void {
-    const { retryable, retryAfterMs } = (err ?? {}) as { retryable?: unknown; retryAfterMs?: unknown };
-    if (retryable !== true || this.initRetryTimer) return;
-    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : SERVICE_CONFIG.INIT_RETRY_DELAY_MS;
-    this.initRetryTimer = setTimeout(() => {
-      this.initRetryTimer = null;
-      void this.initialize();
-    }, delay);
-    this.initRetryTimer.unref?.();
-  }
-
-  /**
-   * Get the current cached dashboard snapshot.
-   *
-   * @returns A shallow copy of the current {@link DashboardSnapshot}.
-   */
+  /** A copy of the cached snapshot. */
   getSnapshot(): DashboardSnapshot {
     return structuredClone(this.cache);
   }
 
-  /**
-   * Get buffered events since a given sequence number.
-   *
-   * @param sinceSeq - Sequence number after which to return events.
-   * @returns An object containing the matching events and the latest sequence number.
-   */
-  getEventsSince(sinceSeq: number): {
-    events: (EventFrame & { seq: number })[];
-    latestSeq: number;
-  } {
-    const events = this.eventBuffer
-      .filter((e) => ((e as EventFrame & { seq: number }).seq ?? 0) > sinceSeq)
-      .map((e) => e as EventFrame & { seq: number });
-    return { events, latestSeq: this.eventSeq };
+  /** Buffered events, oldest first. */
+  recentEvents(): readonly FeedEvent[] {
+    return this.events;
   }
 
-  /**
-   * Subscribe to real-time events for SSE forwarding. Returns unsubscribe function.
-   *
-   * @param listener - Callback invoked for each buffered {@link EventFrame}.
-   * @returns An unsubscribe function that removes the listener.
-   */
+  /** Subscribe to gateway events. Returns an unsubscribe function. */
   onEvent(listener: ServerEventListener): () => void {
     this.eventListeners.add(listener);
-    return () => {
-      this.eventListeners.delete(listener);
-    };
+    return () => this.eventListeners.delete(listener);
   }
 
-  /**
-   * Subscribe to snapshot-updated notifications. Fires after each successful
-   * {@link refreshData} cycle so SSE clients can push a `snapshot-updated`
-   * event to the browser.
-   *
-   * @param listener - Callback invoked when a fresh snapshot is available.
-   * @returns An unsubscribe function that removes the listener.
-   */
+  /** Subscribe to snapshot changes. Returns an unsubscribe function. */
   onSnapshotUpdated(listener: SnapshotUpdatedListener): () => void {
     this.snapshotListeners.add(listener);
-    return () => {
-      this.snapshotListeners.delete(listener);
-    };
+    // The first page to open catches up on what events changed meanwhile.
+    if (this.initialized && this.snapshotListeners.size === 1) this.scheduleRefresh();
+    return () => this.snapshotListeners.delete(listener);
   }
 
-  /** Current gateway connection state. */
-  get connectionState(): ConnectionState {
-    return this.cache.connectionState;
-  }
-
-  // --- Internal ---
-
-  /** Handle special gateway events that drive dedicated UI surfaces (banners, state). */
-  private handleGatewayEvent(event: EventFrame): void {
-    if (event.event === "update.available") {
-      const payload = event.payload as Record<string, unknown> | undefined;
-      if (
-        payload &&
-        typeof payload.latestVersion === "string" &&
-        typeof payload.currentVersion === "string"
-      ) {
-        this.cache.updateAvailable = {
-          currentVersion: payload.currentVersion,
-          latestVersion: payload.latestVersion,
-          channel:
-            typeof payload.channel === "string" ? payload.channel : "stable",
-        };
-      }
-    } else if (event.event === "shutdown") {
-      const payload = event.payload as Record<string, unknown> | undefined;
-      this.cache.shutdown = {
-        reason:
-          typeof payload?.reason === "string" ? payload.reason : "shutdown",
-        ...(typeof payload?.restartExpectedMs === "number"
-          ? { restartExpectedMs: payload.restartExpectedMs }
-          : {}),
-      };
-    } else if (event.event === "health" || event.event === "tick") {
-      // Clear shutdown banner when gateway is alive again
-      if (this.cache.shutdown) {
-        this.cache.shutdown = null;
-      }
-    } else if (event.event === "sessions.changed") {
-      this.applyActiveRunIdsDelta(event.payload);
-    }
-  }
-
-  /**
-   * Track which sessions are running from a `sessions.changed` event.
-   * `cache.activeRunIds` holds SESSION KEYS with an active run.
-   *
-   * - OpenClaw ≥ 2026.9.5: keyed events carry the row in `payload.session`.
-   *   Its `hasActiveRun` (authoritative), or failing that a present
-   *   `activeRunIds` array (empty = idle), sets that one key. `null` or an
-   *   omitted field means "unknown / unchanged": keep the cached state.
-   * - Rowless or keyless events are invalidations; the debounced refresh that
-   *   every event schedules re-derives activity from `sessions.list`.
-   * - Legacy (≤ 2026.9.4): a top-level `activeRunIds` array of session keys
-   *   replaces the set; top-level `null` clears it.
-   */
-  private applyActiveRunIdsDelta(payload: unknown): void {
-    if (typeof payload !== "object" || payload === null) return;
-    const record = payload as Record<string, unknown>;
-
-    if (typeof record.session === "object" && record.session !== null) {
-      const row = record.session as Record<string, unknown>;
-      const key = typeof row.key === "string" ? row.key : record.sessionKey;
-      const running = isSessionRunning(row);
-      if (typeof key !== "string" || running === undefined) return;
-      const others = this.cache.activeRunIds.filter((k) => k !== key);
-      this.cache.activeRunIds = running ? [...others, key] : others;
-      return;
-    }
-
-    if (!("activeRunIds" in record)) return;
-    const value = record.activeRunIds;
-    if (value === null) {
-      this.cache.activeRunIds = [];
-    } else if (Array.isArray(value)) {
-      this.cache.activeRunIds = value.filter(
-        (id): id is string => typeof id === "string",
-      );
-    }
-  }
-
-  /** Push an event into the ring buffer and notify SSE listeners. */
-  private pushEvent(event: EventFrame): void {
-    this.eventSeq += 1;
-    const stamped = { ...event, seq: this.eventSeq };
-    this.eventBuffer.push(stamped);
-    if (this.eventBuffer.length > SERVICE_CONFIG.MAX_EVENTS) {
-      this.eventBuffer = this.eventBuffer.slice(-SERVICE_CONFIG.MAX_EVENTS);
-    }
-    for (const listener of this.eventListeners) {
-      try {
-        listener(stamped);
-      } catch {
-        /* swallow listener errors */
-      }
-    }
-  }
-
-  /** Schedule a debounced cache invalidation (re-fetch) after receiving events. */
-  private scheduleInvalidation(): void {
-    if (this.invalidationTimer) return;
-    this.invalidationTimer = setTimeout(() => {
-      this.invalidationTimer = null;
-      void this.refreshData();
-    }, SERVICE_CONFIG.EVENT_INVALIDATION_DEBOUNCE_MS);
-  }
-
-  /** Schedule periodic polling as a reconciliation fallback. */
-  private scheduleRefresh(): void {
-    if (this.refreshTimer) clearInterval(this.refreshTimer);
-    this.refreshTimer = setInterval(() => {
-      void this.refreshData();
-    }, SERVICE_CONFIG.REFRESH_INTERVAL_MS);
-  }
-
-  /**
-   * Safely apply a normalizer to raw RPC data, logging and swallowing errors.
-   * Each normalizer runs independently so one failure cannot block others.
-   *
-   * @param label - Human-readable label for error logging (e.g. "status").
-   * @param raw - Raw RPC response data (null if the RPC call failed).
-   * @param normalizer - Normalizer function to apply to the raw data.
-   * @returns The normalized result, or `undefined` if `raw` is null or the normalizer throws.
-   */
-  private safeNormalize<T>(
-    label: string,
-    raw: unknown,
-    normalizer: (data: unknown) => T,
-  ): T | undefined {
-    if (!raw) return undefined;
-    try {
-      return normalizer(raw);
-    } catch (err) {
-      console.warn(`[clawsprawl:server] normalizer "${label}" failed:`, err);
-      return undefined;
-    }
-  }
-
-  /**
-   * Is an RPC method advertised by the connected gateway?
-   *
-   * Reads `hello-ok.features.methods` from the last successful handshake.
-   * When disconnected (no handshake yet) every method is treated as
-   * unavailable so calls resolve null immediately instead of erroring.
-   */
-  private canCall(method: string): boolean {
-    if (this.client.connectionState !== "connected") return false;
-    return (
-      UNADVERTISED_READ_METHODS.has(method) ||
-      (this.client.availableMethods?.includes(method) ?? false)
-    );
-  }
-
-  /**
-   * Call an RPC only when the gateway advertises it; otherwise resolve null
-   * (identical to a failed call, so normalizers/panels treat it as absent).
-   * Gate on the advertised surface so panels degrade gracefully against
-   * gateways that lack a method instead of logging a per-refresh error.
-   *
-   * Structured FORBIDDEN/MISSING_SCOPE rejections (gateway ≥ 2026.9.3) are
-   * captured as per-method scope hints so panels can render "requires scope
-   * X" instead of an unexplained blank.
-   *
-   * @param method - RPC method name to invoke.
-   * @param params - Optional RPC params (e.g. `{ sessionKey }` for per-key
-   *   fetches like `progressCard.get`). Passed through verbatim.
-   * @returns The raw response payload, or null when unavailable/failed.
-   */
-  private callIfAvailable(
-    method: string,
-    params?: Record<string, unknown>,
-  ): Promise<unknown> {
-    if (!this.canCall(method)) return Promise.resolve(null);
-    return this.client
-      .call(method, params)
-      .catch((err: Error & { code?: string; missingScopes?: string[] }) => {
-        if (
-          err.code === "FORBIDDEN" &&
-          Array.isArray(err.missingScopes) &&
-          err.missingScopes.length > 0
-        ) {
-          this.scopeHints = this.scopeHints.filter(
-            (hint) => hint.method !== method,
-          );
-          this.scopeHints.push({
-            method,
-            missingScopes: [...err.missingScopes],
-          });
-        }
-        return null;
-      });
-  }
-
-  /** Notify all snapshot listeners that a fresh snapshot is available. */
-  private notifySnapshotUpdated(): void {
-    for (const listener of this.snapshotListeners) {
-      try {
-        listener();
-      } catch {
-        /* swallow listener errors */
-      }
-    }
-  }
-
-  /** Fetch all dashboard data via RPC calls. */
-  private async refreshData(): Promise<void> {
-    if (this.client.connectionState !== "connected") return;
-    if (this.refreshInFlight) {
-      // Events that land mid-refresh may postdate the RPCs already answered.
-      this.refreshPending = true;
-      return;
-    }
-
-    this.refreshInFlight = true;
-
-    try {
-      // One parallel batch. callIfAvailable gates on the advertised method
-      // surface, so a gateway lacking a method yields null (absent panel data)
-      // instead of an error every refresh. Each normalizer is isolated by
-      // safeNormalize: one bad payload cannot block the others.
-      const results = await Promise.all(
-        READ_RPCS.map(async ([method, field, normalize]) => {
-          const raw = await this.callIfAvailable(method);
-          return [field, this.safeNormalize(field, raw, normalize)] as const;
-        }),
-      );
-      const cache = this.cache as unknown as Record<string, unknown>;
-      for (const [field, value] of results) {
-        if (value !== undefined) cache[field] = value;
-      }
-
-      // Derived from sessions.list: per-agent counts and run activity.
-      // Rows are authoritative for `hasActiveRun`; a row whose activity is
-      // unknown keeps its previous state rather than reading as idle.
-      if (results.some(([field, value]) => field === "sessions" && value !== undefined)) {
-        this.cache.sessionsByAgent = countSessionsByAgent(this.cache.sessions);
-        const wasRunning = new Set(this.cache.activeRunIds);
-        this.cache.activeRunIds = this.cache.sessions
-          .filter((row) => isSessionRunning(row) ?? wasRunning.has(row.key))
-          .map((row) => row.key);
-      }
-
-      // callIfAvailable/safeNormalize turn failures into "no data", so the
-      // batch resolves even when every read failed (connected but
-      // unresponsive gateway). Only a refresh that actually obtained data
-      // counts as a successful snapshot; otherwise the cache is stale.
-      const now = new Date().toISOString();
-      this.cache.lastUpdatedAt = now;
-      if (results.some(([, value]) => value !== undefined)) {
-        this.cache.lastSuccessfulSnapshotAt = now;
-        this.cache.stale = false;
-      } else {
-        this.cache.stale = true;
-      }
-
-      // Publish hints captured during THIS refresh (after the last RPC, so the
-      // admin-scope phase-3 calls count), then reset for the next: a hint that
-      // stops appearing means the scope issue was resolved.
-      this.cache.scopeHints = [...this.scopeHints];
-      this.scopeHints = [];
-
-      this.notifySnapshotUpdated();
-    } catch (err) {
-      console.warn("[clawsprawl:server] data refresh failed:", err);
-      this.cache.stale = true;
-    } finally {
-      this.refreshInFlight = false;
-      if (this.refreshPending) {
-        this.refreshPending = false;
-        void this.refreshData();
-      }
-    }
-  }
-
-  /** Tear down all connections, timers, and listeners. Call on server shutdown. */
+  /** Tear down the connection, timers and listeners. */
   destroy(): void {
-    if (this.initRetryTimer) {
-      clearTimeout(this.initRetryTimer);
-      this.initRetryTimer = null;
-    }
-    if (this.refreshTimer) {
-      clearInterval(this.refreshTimer);
-      this.refreshTimer = null;
-    }
-    if (this.invalidationTimer) {
-      clearTimeout(this.invalidationTimer);
-      this.invalidationTimer = null;
-    }
+    clearInterval(this.refreshTimer);
+    clearTimeout(this.debounceTimer);
+    clearTimeout(this.retryTimer);
+    this.initialized = false;
     this.client.disconnect();
     this.snapshotListeners.clear();
     this.eventListeners.clear();
-    _instance = null;
-    this.initialized = false;
+  }
+
+  // --- Connection ---------------------------------------------------------
+
+  private async connect(): Promise<void> {
+    try {
+      this.applyHelloOk(await this.client.connect());
+      this.initialized = true;
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = setInterval(() => this.refreshAll(), SERVICE_CONFIG.REFRESH_INTERVAL_MS);
+      // Only the fast tier gates the first paint; inventories fill in after.
+      void this.refresh(SLOW_READS);
+      await this.refresh(FAST_READS);
+    } catch (err) {
+      this.cache.connectionState = "error";
+      this.reportConnectError(err);
+      this.scheduleRetry(err);
+    }
+  }
+
+  /** Show operators why connecting failed. Logged once per cause, not per retry. */
+  private reportConnectError(err: unknown): void {
+    const { code, hint } = describeConnectError(err);
+    if (hint !== this.cache.connectionError?.hint) console.warn(`[clawsprawl:server] gateway connect failed: ${code}. ${hint}`);
+    this.cache.connectionError = { code, hint };
+    emit(this.snapshotListeners);
+  }
+
+  /**
+   * The client only reconnects after a first success, so the service owns
+   * retries until then. Soon if waiting may be all it takes (a restart, or
+   * an admin approving the device), otherwise at the refresh interval.
+   */
+  private scheduleRetry(err: unknown): void {
+    const { retryable, retryAfterMs } = (err ?? {}) as { retryable?: unknown; retryAfterMs?: unknown };
+    const soon = retryable === true || this.cache.connectionError?.code === "PAIRING_REQUIRED";
+    const fallback = soon ? SERVICE_CONFIG.INIT_RETRY_DELAY_MS : SERVICE_CONFIG.REFRESH_INTERVAL_MS;
+    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : fallback;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => void this.connect(), delay);
+    this.retryTimer.unref?.();
+  }
+
+  /**
+   * The handshake describes the gateway we are connected to NOW, so absent
+   * values clear the cache: a reconnect never keeps the previous gateway's
+   * health or update notice.
+   */
+  private applyHelloOk(hello: HelloOk): void {
+    const { cache } = this;
+    cache.connectionError = null;
+    cache.serverVersion = hello.server?.version ?? null;
+    cache.availableMethods = Array.isArray(hello.features?.methods) ? hello.features.methods : [];
+    cache.health = hello.snapshot?.health ? normalize.normalizeHealth(hello.snapshot.health) : null;
+    cache.updateAvailable = hello.snapshot?.updateAvailable ?? null;
+    cache.shutdown = null;
+    this.scopeHints.clear();
+  }
+
+  // --- Events -------------------------------------------------------------
+
+  /** Events that change the snapshot directly, ahead of the next refresh. */
+  private applyEvent({ event, payload }: EventFrame): void {
+    const data = (typeof payload === "object" && payload !== null ? payload : {}) as Record<string, unknown>;
+    switch (event) {
+      case "update.available":
+        // `{ updateAvailable: {...} | null }`; null means we are up to date.
+        this.cache.updateAvailable = (data.updateAvailable ?? null) as DashboardSnapshot["updateAvailable"];
+        break;
+      case "shutdown":
+        this.cache.shutdown = {
+          reason: typeof data.reason === "string" ? data.reason : "shutdown",
+          ...(typeof data.restartExpectedMs === "number" ? { restartExpectedMs: data.restartExpectedMs } : {}),
+        };
+        emit(this.snapshotListeners);
+        break;
+      case "health":
+      case "tick":
+        // Still talking to us, so any announced shutdown is over.
+        if (!this.cache.shutdown) break;
+        this.cache.shutdown = null;
+        emit(this.snapshotListeners);
+        break;
+      case "sessions.changed":
+        this.applySessionActivity(data);
+        break;
+    }
+  }
+
+  /** Flip one session's running flag from the row a `sessions.changed` event carries. */
+  private applySessionActivity(data: Record<string, unknown>): void {
+    const row = (data.session ?? {}) as Record<string, unknown>;
+    const key = row.key ?? data.sessionKey;
+    const running = normalize.readRunning(row);
+    const session = this.cache.sessions.find((candidate) => candidate.key === key);
+    if (session && running !== undefined) session.running = running;
+  }
+
+  // --- Refresh ------------------------------------------------------------
+
+  private scheduleRefresh(): void {
+    // With no page open, the interval keeps the snapshot fresh enough.
+    if (this.snapshotListeners.size === 0) return;
+    this.debounceTimer ??= setTimeout(() => {
+      this.debounceTimer = undefined;
+      this.lastEventRefreshAt = Date.now();
+      void this.refresh(FAST_READS);
+    }, Math.max(SERVICE_CONFIG.EVENT_DEBOUNCE_MS, this.lastEventRefreshAt + SERVICE_CONFIG.EVENT_REFRESH_GAP_MS - Date.now()));
+  }
+
+  private refreshAll(): void {
+    void this.refresh(FAST_READS);
+    void this.refresh(SLOW_READS);
+  }
+
+  /** Re-read one tier. Overlapping requests collapse into one follow-up run. */
+  private async refresh(tier: ReadRpc[]): Promise<void> {
+    const running = this.inFlight.get(tier);
+    if (running) {
+      running.again = true;
+      return;
+    }
+    if (this.client.connectionState !== "connected") return;
+    const run = { again: false };
+    this.inFlight.set(tier, run);
+    try {
+      const outcomes = await Promise.all(tier.map((rpc) => this.read(rpc)));
+      // Only the live panels decide freshness, not the slow inventories. A
+      // connected gateway that answers nothing must read as stale.
+      if (tier === FAST_READS) {
+        this.cache.lastUpdatedAt = new Date().toISOString();
+        // The connection may have dropped while these reads were running.
+        this.cache.stale = this.client.connectionState !== "connected" || !outcomes.some(Boolean);
+        if (!this.cache.stale) this.cache.lastSuccessfulSnapshotAt = this.cache.lastUpdatedAt;
+      }
+      this.cache.scopeHints = [...this.scopeHints.values()];
+      emit(this.snapshotListeners);
+    } finally {
+      this.inFlight.delete(tier);
+    }
+    if (run.again) await this.refresh(tier);
+  }
+
+  /** Run one read into the cache. Resolves `false` when it produced no data. */
+  private async read({ method, field, normalize: toRows, params, unlisted }: ReadRpc): Promise<boolean> {
+    const clear = () => Object.assign(this.cache, { [field]: emptySnapshot()[field] });
+    if (!unlisted && !this.cache.availableMethods.includes(method)) {
+      // Also after a reconnect: never keep rows from a gateway that had it.
+      clear();
+      return false;
+    }
+    try {
+      const value = toRows(await this.client.call(method, params));
+      // `undefined` means "not ready yet": keep what we have.
+      if (value !== undefined) Object.assign(this.cache, { [field]: field === "sessions" ? this.keepKnownActivity(value as DashboardSnapshot["sessions"]) : value });
+      this.scopeHints.delete(method);
+      this.failing.delete(method);
+      return true;
+    } catch (err) {
+      const { code, missingScopes } = err as { code?: string; missingScopes?: string[] };
+      if (code === "FORBIDDEN") clear();
+      if (code === "FORBIDDEN" && missingScopes?.length) this.scopeHints.set(method, { method, missingScopes: [...missingScopes] });
+      if (!this.failing.has(method)) console.warn(`[clawsprawl:server] ${method} failed:`, err instanceof Error ? err.message : err);
+      this.failing.add(method);
+      return false;
+    }
+  }
+
+  /** A row that omits its run activity keeps the last known value. */
+  private keepKnownActivity(sessions: DashboardSnapshot["sessions"]): DashboardSnapshot["sessions"] {
+    const known = new Map(this.cache.sessions.map((session) => [session.key, session.running]));
+    return sessions.map((session) => {
+      const running = session.running ?? known.get(session.key);
+      return running === undefined ? session : { ...session, running };
+    });
   }
 }
 
-// ---------------------------------------------------------------------------
-// Singleton instance
-// ---------------------------------------------------------------------------
-
-let _instance: GatewayServerService | null = null;
+let instance: GatewayServerService | null = null;
 
 /**
- * Get the global server-side gateway service singleton.
- * Creates the instance on first call. Call {@link initializeService} to
- * start the gateway connection.
- *
- * @returns The singleton {@link GatewayServerService} instance.
- */
-export function getServerService(): GatewayServerService {
-  if (!_instance) {
-    _instance = new GatewayServerService();
-  }
-  return _instance;
-}
-
-/**
- * Initialize the server-side gateway connection.
- * Safe to call multiple times — only the first call connects.
- *
- * @returns A promise that resolves with the initialized {@link GatewayServerService} singleton.
+ * The process-wide service, started on first use. The first request waits a
+ * moment for data; no request waits for a gateway that does not answer.
  */
 export async function initializeService(): Promise<GatewayServerService> {
-  const service = getServerService();
-  await service.initialize();
-  return service;
-}
-
-/** Reset the singleton for tests or forced re-initialization. */
-export function resetServerService(): void {
-  if (_instance) {
-    _instance.destroy();
+  if (!instance) {
+    instance = new GatewayServerService();
+    startAlerts(instance);
   }
-  _instance = null;
+  await Promise.race([instance.initialize(), new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.FIRST_REQUEST_WAIT_MS))]);
+  return instance;
 }

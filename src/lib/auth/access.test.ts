@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AstroCookies } from 'astro';
 import {
   checkAuthRateLimit,
+  clearAuthFailures,
   clearPrivateSessionsForTest,
   clearPrivateViewSession,
   getAccessConfig,
@@ -126,6 +127,23 @@ describe('access helpers', () => {
     expect(checkAuthRateLimit('5.6.7.8')).toBe(true);
   });
 
+  it('forgives earlier failures after a login, and after the lockout', () => {
+    vi.useFakeTimers();
+    const fail = (times: number) => { for (let i = 0; i < times; i++) recordAuthFailure('9.9.9.9'); };
+    fail(9);
+    clearAuthFailures('9.9.9.9');
+    fail(9);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    fail(1);
+    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    fail(1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    vi.useRealTimers();
+  });
+
   it('enforces session store cap', () => {
     clearPrivateSessionsForTest();
     for (let i = 0; i < 10_000; i++) {
@@ -157,7 +175,7 @@ describe('requiresPrivateSession', () => {
 
 describe('resolveClientIp', () => {
   const spoofed = () => new Request('http://localhost/api/private/session', {
-    headers: { 'x-forwarded-for': '6.6.6.6, 10.0.0.2', 'x-real-ip': '7.7.7.7' },
+    headers: { 'x-forwarded-for': '6.6.6.6, 192.0.2.2', 'x-real-ip': '7.7.7.7' },
   });
 
   afterEach(() => {
@@ -174,13 +192,13 @@ describe('resolveClientIp', () => {
 
   it('takes the rightmost X-Forwarded-For hop behind a trusted proxy', () => {
     process.env.CLAWSPRAWL_TRUST_PROXY = 'true';
-    expect(resolveClientIp(spoofed(), '10.0.0.1')).toBe('10.0.0.2');
+    expect(resolveClientIp(spoofed(), '192.0.2.1')).toBe('192.0.2.2');
   });
 
   it('falls back to X-Real-IP, then the socket, behind a trusted proxy', () => {
     process.env.CLAWSPRAWL_TRUST_PROXY = '1';
     const realIpOnly = new Request('http://localhost/', { headers: { 'x-real-ip': '198.51.100.4' } });
-    expect(resolveClientIp(realIpOnly, '10.0.0.1')).toBe('198.51.100.4');
-    expect(resolveClientIp(new Request('http://localhost/'), '10.0.0.1')).toBe('10.0.0.1');
+    expect(resolveClientIp(realIpOnly, '192.0.2.1')).toBe('198.51.100.4');
+    expect(resolveClientIp(new Request('http://localhost/'), '192.0.2.1')).toBe('192.0.2.1');
   });
 });

@@ -3,22 +3,24 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import '../styles/global.css';
-import { resolveTheme } from '../config/themes';
+import { activeTheme } from '../config/site';
+import { BUILTIN_THEMES } from '../config/themes/presets';
 
 interface Props {
   title?: string;
   description?: string;
+  wall?: boolean;
 }
 
 const {
   title = 'ClawSprawl',
-  description = 'Agent swarm operations interface for ClawSprawl.'
+  description = 'Live status of an OpenClaw agent fleet.',
+  wall = false
 } = Astro.props;
 
-const theme = resolveTheme(import.meta.env.PUBLIC_CLAWSPRAWL_THEME);
-const themeVars = Object.entries(theme.tokens)
-  .map(([k, v]) => `${k}: ${v};`)
-  .join(' ');
+const theme = activeTheme();
+const themeIds = BUILTIN_THEMES.map(({ id }) => id).join(' ');
+const themeCss = BUILTIN_THEMES.map(({ id, tokens }) => `:root[data-cs-theme="${id}"]{${Object.entries(tokens).map(([k, v]) => `${k}:${v}`).join(';')}}`).join('');
 
 const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null;
 ---
@@ -31,9 +33,8 @@ const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null
     <meta name="color-scheme" content="dark" />
     <meta name="description" content={description} />
     <meta name="generator" content={Astro.generator} />
-    <meta name="theme-color" content={theme.themeColor} />
+    <meta name="theme-color" content={theme.tokens['--color-terminal-bg']} />
     <meta name="robots" content="noindex, nofollow" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self';" />
     {canonicalUrl && <link rel="canonical" href={canonicalUrl.href} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
@@ -49,10 +50,12 @@ const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null
     <meta name="twitter:description" content={description} />
 
     <title>{title}</title>
-    <style id="cs-theme-vars" is:inline set:html={`:root[data-cs-theme="${theme.id}"]{${themeVars}}`} />
+    <style is:inline set:html={themeCss} />
+    <!-- Blocking on purpose: a saved theme must apply before the first paint. -->
+    <script is:inline src="/theme.js" data-themes={themeIds}></script>
   </head>
-  <body class="h-full">
-    <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-terminal-bg focus:px-4 focus:py-2 focus:text-terminal-green">
+  <body class:list={["h-full", { wall }]}>
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-terminal-bg focus:px-4 focus:py-2 focus:text-terminal-accent">
       Skip to main content
     </a>
     <div class="scanlines"></div>
@@ -64,8 +67,5 @@ const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null
         JavaScript is required for live fleet data.
       </p>
     </noscript>
-    <script>
-      import '../scripts/theme-switch';
-    </script>
   </body>
 </html>

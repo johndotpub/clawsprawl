@@ -34,15 +34,6 @@ export function registerLocalProfiles(
 registerLocalProfiles(profiles, localModules);
 
 /**
- * Return all registered profile IDs.
- *
- * @returns An array of all registered profile ID strings.
- */
-export function listProfileIds(): string[] {
-  return Object.keys(profiles);
-}
-
-/**
  * Resolve a {@link MainframeProfile} by ID.
  * Falls back to `sprawl-lab` if the requested profile is not found.
  *

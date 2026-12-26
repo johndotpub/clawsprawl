@@ -31,16 +31,8 @@ jobs:
       - name: Install deps
         run: npm ci
 
-      - name: Run lint checks
-        run: npm run lint
-
       - name: Shellcheck
-        run: |
-          if ! command -v shellcheck >/dev/null 2>&1; then
-            echo "shellcheck not installed, skipping"
-            exit 0
-          fi
-          shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh
 
       - name: Run strict QA gates
         run: npm run qa:strict
@@ -121,6 +113,20 @@ jobs:
           context: .
           file: ./Dockerfile
           push: false
+          load: true
           tags: clawsprawl:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Building proves little: 0.68 shipped an image that could not start.
+      - name: Start the image and load the page
+        run: |
+          docker run -d --name clawsprawl --read-only --tmpfs /tmp -p 4321:4321 clawsprawl:ci
+          for _ in $(seq 20); do curl -fsS http://127.0.0.1:4321/ -o page.html && break; sleep 1; done
+          docker logs clawsprawl
+          grep -q 'Fleet status' page.html
+          curl -fsS http://127.0.0.1:4321/healthz
+          # The floor in package.json "engines" (CVE-2026-143945).
+          docker exec clawsprawl node -e 'const [a, b, c] = process.versions.node.split(".").map(Number); console.log(`Image runs Node ${process.version}`); if (a < 26 || (a === 26 && (b < 15 || (b === 15 && c < 1)))) process.exit(1);'
+          # A clean stop takes well under a second; Docker kills after 10.
+          timeout 5 docker stop clawsprawl

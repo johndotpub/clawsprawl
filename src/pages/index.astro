@@ -2,31 +2,37 @@
 import Base from '../layouts/Base.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 import GatewayBootstrap from '../components/dashboard/GatewayBootstrap.astro';
-import { resolveMainframeProfile } from '../config/profiles';
+import { activeProfile } from '../config/site';
 import { getAccessState } from '../lib/auth/access';
 
-const profile = resolveMainframeProfile(import.meta.env.PUBLIC_MAINFRAME_PROFILE);
-const pageTitle = `ClawSprawl // ${profile.label}`;
+const profile = activeProfile();
+const pageTitle = `ClawSprawl: ${profile.label}`;
 const accessState = getAccessState(Astro.cookies);
+/** `/?wall`: status, problems, channels and agents, large enough to read across a room. */
+const wall = Astro.url.searchParams.has('wall');
 ---
 
-<Base title={pageTitle} description={`Live status for ${profile.label}.`}>
+<Base title={pageTitle} description={`Live status for ${profile.label}.`} wall={wall}>
   <SiteHeader
     title={profile.heroTitle}
-    tagline={profile.heroDescription}
     privateViewEnabled={accessState.privateViewEnabled}
     privateConfigured={accessState.privateConfigured}
     insecureModeEnabled={accessState.insecureModeEnabled}
+    wall={wall}
   />
-  <main id="main-content" class="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+  <main id="main-content" class="page">
     <h1 class="sr-only">{pageTitle}</h1>
     <GatewayBootstrap
       privateViewEnabled={accessState.privateViewEnabled}
       privateConfigured={accessState.privateConfigured}
       accessMode={accessState.mode}
+      wall={wall}
     />
   </main>
-  <footer class="mx-auto max-w-[1440px] px-4 pb-8 text-center text-xs text-terminal-muted sm:px-6 lg:px-8">
-    <p>&copy; {new Date().getFullYear()} OpenClaw. ClawSprawl is open-source under the Unlicense.</p>
-  </footer>
+  {!wall && (
+    <footer class="page dim">
+      <p>{profile.heroDescription}</p>
+      <p><a href="/?wall">Wall view</a> for a big screen. <a href="https://github.com/johndotpub/clawsprawl">ClawSprawl</a> is open source under the Unlicense.</p>
+    </footer>
+  )}
 </Base>

@@ -6,6 +6,7 @@ ENV_FILE="$ROOT_DIR/.env"
 SESSION_NAME="clawsprawl"
 DEFAULT_PROFILE_ID="sprawl-lab"
 DEFAULT_THEME_ID="sprawl"
+THEME_IDS="sprawl cyberpunk midnight ember mono slate"
 THEME_ENV_KEY="PUBLIC_CLAWSPRAWL_THEME"
 LOCAL_PROFILE_ID="private-local"
 LOCAL_PROFILE_TARGET="$ROOT_DIR/src/config/profiles/private.local.ts"
@@ -31,11 +32,8 @@ Commands:
   theme list               List built-in theme ids
   theme get                Show the persisted server-default theme id
   theme set <id>           Persist PUBLIC_CLAWSPRAWL_THEME in .env
-  qa                       Run normal QA (test + build + e2e)
-  qa-strict                Run strict QA gates with coverage checks
   dev                      Start Astro dev server (SSR mode)
   start                    Start production SSR server
-  screenshots              Generate documentation screenshots
   tmux-up                  Start tmux session with dev pane
   tmux-attach              Attach to tmux session
   tmux-down                Stop tmux session
@@ -59,7 +57,6 @@ Examples:
   scripts/cs-ops.sh tmux-up --local --auto-init-local
   scripts/cs-ops.sh tmux-up --profile-file /path/to/my-profile.ts
   scripts/cs-ops.sh dev --profile-file /path/to/my-profile.ts
-  scripts/cs-ops.sh qa-strict
 EOF
 }
 
@@ -265,12 +262,8 @@ status() {
 
 theme_list() {
   echo "built-in themes:"
-  echo "- sprawl (default)        — neon green on black"
-  echo "- cyberpunk               — magenta/cyan neon"
-  echo "- midnight                — deep navy, cool blue"
-  echo "- ember                   — warm charcoal, amber/red"
-  echo "- mono                    — strict grayscale"
-  echo "- slate                   — desaturated blue-gray"
+  local id
+  for id in $THEME_IDS; do echo "- $id"; done
 }
 
 theme_get() {
@@ -284,10 +277,11 @@ theme_set() {
     echo "error: theme id required (see: cs-ops.sh theme list)" >&2
     exit 1
   fi
-  case "$id" in
-    sprawl|cyberpunk|midnight|ember|mono|slate) ;;
-    *) echo "error: unknown theme id: $id" >&2; theme_list; exit 1 ;;
-  esac
+  if [[ " $THEME_IDS " != *" $id "* ]]; then
+    echo "error: unknown theme id: $id" >&2
+    theme_list
+    exit 1
+  fi
   mkdir -p "$(dirname "$ENV_FILE")"
   touch "$ENV_FILE"
   local tmp_file="$ENV_FILE.tmp"
@@ -347,12 +341,6 @@ case "$COMMAND" in
       *)    echo "error: unknown theme subcommand: $subcmd" >&2; theme_list; exit 1 ;;
     esac
     ;;
-  qa)
-    run_in_root npm run qa
-    ;;
-  qa-strict)
-    run_in_root npm run qa:strict
-    ;;
   dev)
     ensure_profile
     run_in_root npm run dev
@@ -360,9 +348,6 @@ case "$COMMAND" in
   start)
     ensure_profile
     run_in_root npm run start
-    ;;
-  screenshots)
-    run_in_root npm run docs:screenshots
     ;;
   tmux-up)
     tmux_up
