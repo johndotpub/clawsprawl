@@ -109,6 +109,10 @@ test.describe('monitoring', () => {
     await page.goto(URLS.insecure);
     await panel(page, 'attention').getByRole('link', { name: /mail-digest/ }).click();
     await expect(panel(page, 'jobs')).toBeInViewport();
+    // From the wall, which has no jobs panel, it opens the full dashboard.
+    await page.goto(`${URLS.insecure}/?wall`);
+    await panel(page, 'attention').getByRole('link', { name: /mail-digest/ }).click();
+    await expect(panel(page, 'jobs')).toContainText('mail-digest');
   });
 
   for (const [view, url] of [['public', URLS.public], ['operator', URLS.insecure]] as const) {

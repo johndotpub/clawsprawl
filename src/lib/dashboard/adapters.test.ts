@@ -152,6 +152,11 @@ describe("normalizers", () => {
     ]);
   });
 
+  it("names two backups apart when their folders share a name", () => {
+    const target = (path: string) => ({ kind: "git", target: path, latest: { status: "ok" } });
+    expect(n.normalizeBackups({ targets: [target("/mnt/a/backups"), target("/srv/b/backups"), target("/srv/c/other")] }).map((row) => row.name)).toEqual(["a/backups", "b/backups", "other"]);
+  });
+
   it("trusts coreReady over the always-true ok", () => {
     expect(n.normalizeHealth({ ok: true, coreReady: false }).ok).toBe(false);
   });

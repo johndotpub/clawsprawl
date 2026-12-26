@@ -185,7 +185,7 @@ export function normalizeJobRuns(payload: unknown): Record<string, JobRun[]> {
     const jobId = str(run.jobId);
     const at = num(run.runAtMs) ?? num(run.ts);
     if (!jobId || at === undefined) continue;
-    const worked = run.status === "ok";
+    const worked = run.status === "ok" || (run.status === undefined && run.completionStatus !== "failed");
     const outcome = run.status === "skipped" ? "skipped" : !worked ? "failed" : run.completionStatus === "failed" ? "undelivered" : "ok";
     (byJob[jobId] ??= []).push(compact({ at, outcome, durationMs: num(run.durationMs) }));
   }
@@ -329,14 +329,17 @@ export function normalizeSystemHistory(payload: unknown): SystemHistory {
   return { gateway: samples(payload, "gateway"), nodes: Object.fromEntries(nodes) };
 }
 
-/** Backup targets may be file paths: only the last part is shown. */
-const baseName = (target: string) => target.split(/[\\/]/).filter(Boolean).at(-1) ?? target;
+/** Backup targets may be file paths: only the end is shown. */
+const pathEnd = (target: string, parts: number) => target.split(/[\\/]/).filter(Boolean).slice(-parts).join("/") || target;
 
 export function normalizeBackups(payload: unknown): BackupRow[] {
   const idOf = (row: Rec) => `${str(row.target) ?? ""}\n${str(row.namespace) ?? ""}`;
   const schedules = new Map(rows(payload, "schedules").filter((row) => row.enabled === true).map((row) => [idOf(row), row]));
   const targets = rows(payload, "targets");
   const known = new Set(targets.map(idOf));
+  const ends = [...new Set([...targets, ...schedules.values()].map((row) => str(row.target) ?? ""))].map((target) => pathEnd(target, 1));
+  /** The last folder, or the last two where that would name two targets alike. */
+  const nameOf = (target: string) => pathEnd(target, ends.filter((end) => end === pathEnd(target, 1)).length > 1 ? 2 : 1);
   // A schedule that never ran has no target yet, which is worth showing.
   return [...targets, ...[...schedules.values()].filter((row) => !known.has(idOf(row)))].flatMap((row) => {
     const target = str(row.target);
@@ -346,7 +349,7 @@ export function normalizeBackups(payload: unknown): BackupRow[] {
     const schedule = schedules.get(idOf(row));
     return [
       compact({
-        name: str(row.namespace) ? `${baseName(target)} (${str(row.namespace)})` : baseName(target),
+        name: str(row.namespace) ? `${nameOf(target)} (${str(row.namespace)})` : nameOf(target),
         kind: str(row.kind) ?? str(row.mode) ?? "backup",
         lastOkAt: num(good.createdAt),
         bytes: num(good.bytes),

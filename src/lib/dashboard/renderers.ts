@@ -73,7 +73,7 @@ export function attention(state: DashboardState): Html {
   return html`<p class="dim">${counts}</p><ul class="rows">${items.map(({ tone, area, text, detail }) => {
     const panel = AREA_PANEL[area];
     const label = html`<span class="strong">${text}</span>`;
-    return html`<li>${badge(tone, area)} ${panel ? html`<a href="#panel-${panel}">${label}</a>` : label}${detail && html`<p class="dim clamp">${detail}</p>`}</li>`;
+    return html`<li>${badge(tone, area)} ${panel ? html`<a href="/#panel-${panel}">${label}</a>` : label}${detail && html`<p class="dim clamp">${detail}</p>`}</li>`;
   })}</ul>`;
 }
 

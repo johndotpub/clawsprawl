@@ -8,7 +8,8 @@
 import { buildAttention, type AttentionItem } from "../dashboard/attention";
 import type { DashboardSnapshot } from "../dashboard/snapshot";
 
-const CHECK_INTERVAL_MS = 30_000;
+/** Longer than the service's 60 s refresh, so two checks never judge the same reading. */
+export const CHECK_INTERVAL_MS = 75_000;
 const TIMEOUT_MS = 10_000;
 /** Discord refuses messages over 2000 characters. */
 const MAX_CONTENT_LENGTH = 1_900;
@@ -18,17 +19,43 @@ export interface AlertChange {
   resolved: AttentionItem[];
 }
 
-/** Reports a change only once two checks in a row agree, so a blip stays quiet. */
+/** The read behind each kind of problem. Without it, silence is not recovery. */
+const SOURCE: Record<string, string> = {
+  Gateway: "health", Channel: "health", Plugin: "status", Secret: "status", Agent: "agents.list", Job: "cron.list", Backup: "backup.status",
+  "Model auth": "models.authStatus", MCP: "mcp.authStatus", Quota: "usage.status", Host: "system.info", Memory: "doctor.memory.status",
+  Node: "node.list", Queue: "diagnostics.lanes",
+};
+
+/** Whether a problem that is gone from the list is really over. */
+export function isReadable(snapshot: DashboardSnapshot, { area }: AttentionItem): boolean {
+  if (area === "Connection") return true;
+  const source = SOURCE[area];
+  if (snapshot.connectionState !== "connected" || snapshot.stale) return false;
+  return !source || (snapshot.availableMethods.includes(source) && !snapshot.scopeHints.some((hint) => hint.method === source));
+}
+
+/**
+ * Turns the list of problems into changes worth a message. A change counts
+ * once two checks in a row agree, so a blip stays quiet. A warning that
+ * becomes an error is raised again.
+ */
 export class AlertTracker {
   private open = new Map<string, AttentionItem>();
   private previous = new Map<string, AttentionItem>();
 
-  check(items: AttentionItem[]): AlertChange {
+  check(items: AttentionItem[], readable: (item: AttentionItem) => boolean = () => true): AlertChange {
     const current = new Map(items.map((item) => [item.key, item]));
-    const change = {
-      raised: [...current.values()].filter(({ key }) => this.previous.has(key) && !this.open.has(key)),
-      resolved: [...this.open.values()].filter(({ key }) => !this.previous.has(key) && !current.has(key)),
+    const isNews = (item: AttentionItem) => {
+      const before = this.previous.get(item.key);
+      const known = this.open.get(item.key);
+      return known ? known.tone === "warn" && item.tone === "error" && before?.tone === "error" : before !== undefined;
     };
+    const change = {
+      raised: [...current.values()].filter(isNews),
+      resolved: [...this.open.values()].filter((item) => !this.previous.has(item.key) && !current.has(item.key) && readable(item)),
+    };
+    // Eased from error to warning: no message, but a new error is news again.
+    for (const item of current.values()) if (item.tone === "warn" && this.open.has(item.key)) this.open.set(item.key, item);
     this.previous = current;
     return change;
   }
@@ -41,10 +68,14 @@ export class AlertTracker {
 }
 
 export function buildAlert({ raised, resolved }: AlertChange) {
-  const line = (icon: string, { area, text, detail }: AttentionItem) => `${icon} **${area}:** ${text}${detail ? `\n> ${detail.replace(/\s+/g, " ").slice(0, 200)}` : ""}`;
-  const content = [...raised.map((item) => line(item.tone === "error" ? "🔴" : "🟠", item)), ...resolved.map((item) => line("✅ Resolved", { ...item, detail: undefined }))].join("\n");
+  const line = (icon: string, { area, text, detail }: AttentionItem) => `${icon} **${area}:** ${text.slice(0, 300)}${detail ? `\n> ${detail.replace(/\s+/g, " ").slice(0, 200)}` : ""}`;
+  const lines = [...raised.map((item) => line(item.tone === "error" ? "🔴" : "🟠", item)), ...resolved.map((item) => line("✅ Resolved", { ...item, detail: undefined }))];
+  let content = "";
+  let shown = 0;
+  while (shown < lines.length && content.length + lines[shown].length < MAX_CONTENT_LENGTH) content += `${lines[shown++]}\n`;
+  if (shown < lines.length) content += `…and ${lines.length - shown} more, see the dashboard`;
   return {
-    content: content.length > MAX_CONTENT_LENGTH ? `${content.slice(0, MAX_CONTENT_LENGTH)}…` : content,
+    content: content.trim(),
     // Text from the gateway must not be able to ping a whole Discord server.
     allowed_mentions: { parse: [] },
     raised,
@@ -61,7 +92,9 @@ export function startAlerts(service: { getSnapshot(): DashboardSnapshot }): () =
   let sending = false;
   const timer = setInterval(async () => {
     if (sending) return;
-    const change = tracker.check(buildAttention(service.getSnapshot()).filter((item) => withWarnings || item.tone === "error"));
+    const snapshot = service.getSnapshot();
+    const items = buildAttention(snapshot).filter((item) => withWarnings || item.tone === "error");
+    const change = tracker.check(items, (item) => isReadable(snapshot, item));
     if (change.raised.length + change.resolved.length === 0) return;
     sending = true;
     try {

@@ -55,10 +55,10 @@ It keeps retrying unreachable gateways and pending approvals by itself. After ch
 
 ## Alerts
 
-Set `CLAWSPRAWL_ALERT_WEBHOOK_URL` and ClawSprawl posts when something enters or leaves **Needs attention**, after two checks 30 seconds apart agree.
+Set `CLAWSPRAWL_ALERT_WEBHOOK_URL` and ClawSprawl posts when something enters or leaves **Needs attention**, after two checks 75 seconds apart agree. So an alert takes one to three minutes, and a blip sends nothing.
 
 - **Discord:** paste a channel webhook URL. The message is ready to read, and gateway text cannot ping anyone.
-- **n8n and others:** use `raised` and `resolved`, each a list of `{ tone, area, key, text, detail }`. `key` stays the same for as long as a problem lasts.
+- **n8n and others:** use `raised` and `resolved`, each a list of `{ tone, area, key, text, detail }`. `key` stays the same for as long as a problem lasts. Long messages end with a count of what was left out; the lists are always complete.
 
 Errors only by default; `CLAWSPRAWL_ALERT_LEVEL=warn` adds warnings. A failed delivery is retried. A restart repeats alerts for problems that are still open. Messages contain the gateway's error text, so send them somewhere private.
 

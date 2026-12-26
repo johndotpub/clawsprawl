@@ -71,6 +71,14 @@ describe("buildAttention", () => {
     expect(quiet({ backups: [{ ...BACKUP, everyMs: 10, lastOkAt: -20 }, { ...BACKUP, lastOkAt: -1e9 }] })).toEqual([]);
   });
 
+  it("tells problems apart by id, not by name or cause", () => {
+    const keys = (overrides: Partial<DashboardSnapshot>) => buildAttention({ ...emptySnapshot(), ...overrides }).map((entry) => entry.key);
+    expect(new Set(keys({ cronJobs: [{ ...JOB, lastStatus: "error" }, { ...JOB, id: "j2", lastStatus: "error" }] })).size).toBe(2);
+    expect(new Set(keys({ channels: { accounts: {}, issues: [{ channel: "x", message: "a" }, { channel: "x", message: "b" }] } })).size).toBe(2);
+    expect(keys({ connectionError: { code: "GATEWAY_UNAVAILABLE", hint: "" } })).toEqual(keys({ connectionError: { code: "PAIRING_REQUIRED", hint: "" } }));
+    expect(keys({ system: { ...SYSTEM, diskTotal: 100, diskFree: 9 } })).toEqual(keys({ system: { ...SYSTEM, diskTotal: 100, diskFree: 1 } }));
+  });
+
   it("keeps an item's key while its wording changes", () => {
     const keyOf = (consecutiveErrors: number) => buildAttention({ ...emptySnapshot(), cronJobs: [{ ...JOB, lastStatus: "error", consecutiveErrors }] })[0].key;
     expect(keyOf(2)).toBe(keyOf(3));

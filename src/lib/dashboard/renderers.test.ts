@@ -169,7 +169,7 @@ describe("operator panels", () => {
     const ids = PANELS.map((panel) => panel.id);
     for (const panel of Object.values(r.AREA_PANEL)) expect(ids).toContain(panel);
     expect(text(r.attention(state))).toMatch(/^2 errors, 3 warnings/);
-    expect(r.attention(state).toString()).toContain('<a href="#panel-jobs">');
+    expect(r.attention(state).toString()).toContain('<a href="/#panel-jobs">');
   });
 
   it("show recent runs, session errors, costs and backups", () => {

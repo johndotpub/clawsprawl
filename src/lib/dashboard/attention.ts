@@ -12,7 +12,10 @@ export interface AttentionItem {
   tone: "error" | "warn";
   /** Where the problem is: `Channel`, `Job`, `Quota`… */
   area: string;
-  /** Stays the same while the wording changes ("failed 2 times", "3 times"). */
+  /**
+   * Identifies the problem itself: the same while its wording or tone changes,
+   * different for two things that share a name.
+   */
   key: string;
   text: string;
   detail?: string;
@@ -33,17 +36,17 @@ export function isFailing(job: { enabled: boolean; lastStatus?: string }): boole
 
 export function buildAttention(s: DashboardSnapshot, now = Date.now()): AttentionItem[] {
   const items: AttentionItem[] = [];
-  const add = (tone: AttentionItem["tone"], area: string, subject: string, message: string, detail?: string) =>
-    items.push({ tone, area, key: `${tone}/${area}/${subject}`, text: `${subject} ${message}`.trim(), ...(detail ? { detail } : {}) });
+  const add = (tone: AttentionItem["tone"], area: string, subject: string, message: string, detail?: string, id = subject) =>
+    items.push({ tone, area, key: `${area}/${id}`, text: `${subject} ${message}`.trim(), ...(detail ? { detail } : {}) });
 
   // Everything below may be out of date without a live connection, so say so first.
   const lastUpdate = s.lastSuccessfulSnapshotAt && `Showing data from ${formatAge(Date.parse(s.lastSuccessfulSnapshotAt), now)}.`;
   if (s.connectionError) {
-    add("error", "Connection", s.connectionError.code, "", [s.connectionError.hint, lastUpdate].filter(Boolean).join(" "));
+    add("error", "Connection", s.connectionError.code, "", [s.connectionError.hint, lastUpdate].filter(Boolean).join(" "), "gateway");
   } else if (lastUpdate && s.connectionState !== "connected") {
-    add("error", "Connection", "Contact lost,", "reconnecting", lastUpdate);
+    add("error", "Connection", "Contact lost,", "reconnecting", lastUpdate, "gateway");
   } else if (lastUpdate && s.stale) {
-    add("error", "Connection", "No fresh data", "", lastUpdate);
+    add("error", "Connection", "No fresh data", "", lastUpdate, "gateway");
   }
   for (const hint of s.scopeHints) add("warn", "Access", hint.method, `needs ${hint.missingScopes.join(", ")}`);
 
@@ -53,19 +56,19 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
   if (s.status?.modelRuntimeDegraded) add("warn", "Gateway", "Model runtime", "is degraded");
 
   for (const channel of s.health?.channels ?? []) {
-    if (!channel.up) add("error", "Channel", channel.label, "is down", channel.error);
+    if (!channel.up) add("error", "Channel", channel.label, "is down", channel.error, channel.id);
   }
-  for (const issue of s.channels?.issues ?? []) add("warn", "Channel", `${issue.channel}:`, issue.message, issue.fix);
+  for (const issue of s.channels?.issues ?? []) add("warn", "Channel", `${issue.channel}:`, issue.message, issue.fix, `${issue.channel}/${issue.message}`);
 
-  for (const agent of s.agents) if (agent.degraded) add("warn", "Agent", agent.name ?? agent.id, "is degraded");
+  for (const agent of s.agents) if (agent.degraded) add("warn", "Agent", agent.name ?? agent.id, "is degraded", undefined, agent.id);
 
   for (const job of s.cronJobs) {
     if (job.autoDisabled) {
-      add("error", "Job", job.name, "was switched off after repeated failures", job.lastError);
+      add("error", "Job", job.name, "was switched off after repeated failures", job.lastError, job.id);
     } else if (isFailing(job)) {
-      add("error", "Job", job.name, job.consecutiveErrors > 1 ? `failed ${job.consecutiveErrors} times in a row` : "failed", job.lastError);
+      add("error", "Job", job.name, job.consecutiveErrors > 1 ? `failed ${job.consecutiveErrors} times in a row` : "failed", job.lastError, job.id);
     } else if (job.enabled && job.deliveryError) {
-      add("warn", "Job", job.name, "ran but was not delivered", job.deliveryError);
+      add("warn", "Job", job.name, "ran but was not delivered", job.deliveryError, `${job.id}/delivery`);
     }
   }
   if (s.scheduler && !s.scheduler.enabled) add("warn", "Job", "Scheduler", "is disabled");
@@ -74,7 +77,7 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
     const overdue = backup.everyMs !== undefined && backup.lastOkAt !== undefined && now - backup.lastOkAt > 2 * backup.everyMs;
     if (backup.failed) add("error", "Backup", backup.name, "failed", backup.error);
     else if (overdue) add("warn", "Backup", backup.name, "is overdue", `Last good backup ${formatAge(backup.lastOkAt!, now)}`);
-    if (backup.pushFailed) add("warn", "Backup", backup.name, "was not copied off the host", backup.error);
+    if (backup.pushFailed) add("warn", "Backup", backup.name, "was not copied off the host", backup.error, `${backup.name}/copy`);
   }
 
   const failedPlugins = new Set([...(s.status?.failedPlugins ?? []), ...(s.health?.pluginErrors ?? [])]);
@@ -93,7 +96,7 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
     if (state !== "authorized") add("warn", "MCP", server, "needs sign-in");
   }
   for (const quota of s.quotas) {
-    if (quota.error) add("warn", "Quota", `${quota.provider}:`, quota.error);
+    if (quota.error) add("warn", "Quota", `${quota.provider}:`, quota.error, undefined, `${quota.provider}/error`);
     for (const window of quota.windows) {
       if (window.usedPercent < QUOTA_WARN_PERCENT) continue;
       add(
@@ -115,8 +118,8 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
   if (s.memory?.embedding === "failed") add("warn", "Memory", "Embedding provider", "is failing", s.memory.error);
 
   for (const node of s.nodes) {
-    if (node.pendingApproval) add("warn", "Node", node.name, "is waiting for approval");
-    else if (node.updateRequired) add("warn", "Node", node.name, "needs an update");
+    if (node.pendingApproval) add("warn", "Node", node.name, "is waiting for approval", undefined, node.id);
+    else if (node.updateRequired) add("warn", "Node", node.name, "needs an update", undefined, node.id);
   }
   for (const lane of s.lanes) {
     // A full lane with nothing waiting is just busy.

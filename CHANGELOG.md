@@ -63,7 +63,7 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - **Needs attention:** failing and switched-off jobs, undelivered results, backups, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
 - **Alerts:** set `CLAWSPRAWL_ALERT_WEBHOOK_URL` to hear about problems in Discord, n8n or any webhook, when they start and when they end.
 - **`/healthz` and `/readyz`** for container and uptime checks.
-- **Recent runs** of every job, to tell a flaky one from a broken one.
+- **Recent runs** of each job, to tell a flaky one from a broken one. OpenClaw returns the last 200 runs across all jobs, so a very busy job can crowd out a quiet one.
 - **Backups:** last good backup, size and next run, with a warning when one fails, is overdue or was not copied off the host.
 - **Wall view:** `/?wall` shows status, problems, channels and agents in large type.
 - The browser tab shows trouble in its title and icon, and each problem links to its panel.
