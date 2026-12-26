@@ -48,6 +48,8 @@ describe("GatewayServerService against a live socket", () => {
     expect(params("usage.cost")).toMatchObject({ agentScope: "all" });
     expect(params("sessions.usage")).toMatchObject({ agentScope: "all" });
     expect(params("sessions.list")).toMatchObject({ limit: 500 });
+    expect(params("cron.runs")).toMatchObject({ scope: "all", limit: 200 });
+    expect(params("systems.history")).toEqual({ windowMs: 21_600_000 });
     expect(params("cron.list")).toMatchObject({ includeDisabled: true });
   });
 

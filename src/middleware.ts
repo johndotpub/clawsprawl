@@ -5,9 +5,6 @@ import { randomUUID } from 'node:crypto';
 const API_CSP = "default-src 'none'; frame-ancestors 'none'";
 const PAGE_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-// Node ignores SIGTERM as a container's first process unless it is handled.
-for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => process.exit(0));
-
 export const onRequest = defineMiddleware(async (context, next) => {
   if (requiresPrivateSession(context.url.pathname) && !isPrivateRouteAllowed(context.cookies)) {
     return createPrivateAuthRequiredResponse();

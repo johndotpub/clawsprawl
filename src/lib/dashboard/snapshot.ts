@@ -29,6 +29,9 @@ export interface SessionRow {
   contextTokens?: number;
   /** Run activity. `undefined` means the gateway did not say. */
   running?: boolean;
+  /** What a paused session waits for: `children`, `background-command` or `message`. */
+  waitingFor?: string;
+  lastError?: string;
 }
 
 export interface CronJobRow {
@@ -51,6 +54,27 @@ export interface CronJobRow {
   deliveryError?: string;
 }
 
+export interface JobRun {
+  at: number;
+  /** `undelivered`: the run worked, but its result did not arrive. */
+  outcome: "ok" | "failed" | "undelivered" | "skipped";
+  durationMs?: number;
+}
+
+export interface BackupRow {
+  name: string;
+  kind: string;
+  lastOkAt?: number;
+  bytes?: number;
+  /** The most recent attempt failed. */
+  failed: boolean;
+  error?: string;
+  /** The backup exists, but copying it elsewhere failed. */
+  pushFailed: boolean;
+  everyMs?: number;
+  nextRunAt?: number;
+}
+
 export interface SchedulerInfo {
   enabled: boolean;
   nextWakeAt?: number;
@@ -67,7 +91,6 @@ export interface ModelRow {
 
 export interface ChannelAccountRow {
   id: string;
-  /** `undefined` when the channel does not report a connection state. */
   up: boolean;
   bot?: string;
   lastInboundAt?: number;
@@ -136,6 +159,9 @@ export interface UsageBreakdown {
   models: UsageShare[];
   agents: UsageShare[];
   tools: Array<{ name: string; calls: number }>;
+  /** The most expensive sessions, costliest first. */
+  sessions: UsageShare[];
+  cost: number;
 }
 
 export interface QuotaRow {
@@ -218,8 +244,16 @@ export interface SystemInfo {
 export interface SystemSample {
   at: number;
   load?: number;
-  /** Used memory, 0 to 100. */
+  /** Used memory and disk, 0 to 100. */
   memoryPercent?: number;
+  diskPercent?: number;
+}
+
+/** Up to six hours of samples, oldest first. */
+export interface SystemHistory {
+  gateway: SystemSample[];
+  /** By node id. */
+  nodes: Record<string, SystemSample[]>;
 }
 
 export interface LaneRow {
@@ -262,11 +296,13 @@ export interface DashboardSnapshot {
   health: HealthInfo | null;
   channels: ChannelsInfo | null;
   system: SystemInfo | null;
-  systemHistory: SystemSample[];
+  systemHistory: SystemHistory | null;
   lanes: LaneRow[];
   agents: AgentRow[];
   sessions: SessionRow[];
   cronJobs: CronJobRow[];
+  /** Recent runs by job id, oldest first. */
+  jobRuns: Record<string, JobRun[]>;
   scheduler: SchedulerInfo | null;
   usage: UsageInfo | null;
   breakdown: UsageBreakdown | null;
@@ -277,6 +313,7 @@ export interface DashboardSnapshot {
   tools: ToolGroupRow[];
   skills: SkillRow[];
   memory: MemoryInfo | null;
+  backups: BackupRow[];
   nodes: NodeRow[];
   presence: PresenceRow[];
   audit: AuditRow[];
@@ -301,11 +338,12 @@ export function emptySnapshot(): DashboardSnapshot {
     health: null,
     channels: null,
     system: null,
-    systemHistory: [],
+    systemHistory: null,
     lanes: [],
     agents: [],
     sessions: [],
     cronJobs: [],
+    jobRuns: {},
     scheduler: null,
     usage: null,
     breakdown: null,
@@ -316,6 +354,7 @@ export function emptySnapshot(): DashboardSnapshot {
     tools: [],
     skills: [],
     memory: null,
+    backups: [],
     nodes: [],
     presence: [],
     audit: [],

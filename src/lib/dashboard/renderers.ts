@@ -7,7 +7,7 @@ import { buildAttention, DISK_WARN_PERCENT, isFailing, MEMORY_WARN_PERCENT, QUOT
 import { eventGroup, type EventGroup } from "./events";
 import { formatAge, formatBytes, formatCount, formatDuration, plural } from "./format";
 import { badge, bars, empty, facts, html, meter, share, sparkline, table, type Html, type Tone } from "./html";
-import type { UsageShare } from "./snapshot";
+import type { JobRun, SessionRow, UsageShare } from "./snapshot";
 import type { DashboardState } from "./store";
 import type { FleetStatus } from "./summary";
 
@@ -68,10 +68,27 @@ export function attention(state: DashboardState): Html {
   if (items.length === 0) {
     return isWaiting(state) ? empty(WAITING) : html`<p class="all-clear">${badge("ok", "all clear")} No known problems.</p>`;
   }
-  return html`<ul class="rows">${items.map(
-    ({ tone, area, text, detail }) =>
-      html`<li>${badge(tone, area)} <span class="strong">${text}</span>${detail && html`<p class="dim clamp">${detail}</p>`}</li>`,
-  )}</ul>`;
+  const errors = items.filter((item) => item.tone === "error").length;
+  const counts = [errors && plural(errors, "error"), items.length - errors && plural(items.length - errors, "warning")].filter(Boolean).join(", ");
+  return html`<p class="dim">${counts}</p><ul class="rows">${items.map(({ tone, area, text, detail }) => {
+    const panel = AREA_PANEL[area];
+    const label = html`<span class="strong">${text}</span>`;
+    return html`<li>${badge(tone, area)} ${panel ? html`<a href="#panel-${panel}">${label}</a>` : label}${detail && html`<p class="dim clamp">${detail}</p>`}</li>`;
+  })}</ul>`;
+}
+
+/** Where to look next: the panel behind each kind of problem. */
+export const AREA_PANEL: Record<string, string> = {
+  Gateway: "gateway", Host: "gateway", Update: "gateway", Channel: "channels", Agent: "agents", Job: "jobs", Backup: "backups",
+  Quota: "quotas", "Model auth": "quotas", MCP: "quotas", Node: "nodes", Queue: "queues", Memory: "memory",
+};
+
+/** Browser tab title: the problem first, so a background tab works as a monitor. */
+export function tabTitle(state: DashboardState, name: string): string {
+  const [tone, word] = fleetStatus(state);
+  if (tone === "ok" || tone === "muted") return name;
+  const errors = buildAttention(state).filter((item) => item.tone === "error").length;
+  return `${errors ? `(${errors}) ` : ""}${word} · ${name}`;
 }
 
 export function gateway(state: DashboardState, isPrivate: boolean): Html {
@@ -121,18 +138,27 @@ export function channels(state: DashboardState, isPrivate: boolean): Html {
   );
 }
 
+/** Sparkline with the time it covers, or nothing without two samples. */
+function trend(name: string, span: string, values: Array<number | undefined>, max?: number): Html | false {
+  const known = values.filter((value) => value !== undefined);
+  return known.length > 1 && html`<span class="dim">${span}</span> ${sparkline(`${name}, last ${span}`, known, max)}`;
+}
+
 export function host(state: DashboardState): Html {
   const { system, systemHistory } = state;
   if (!system) return none(state, "No host data.");
   const memory = usedPercent(system.memoryTotal, system.memoryFree);
   const disk = usedPercent(system.diskTotal, system.diskFree);
   const free = (bytes: number | undefined) => (bytes === undefined ? undefined : `${formatBytes(bytes)} free`);
-  const loads = systemHistory.flatMap((sample) => sample.load ?? []);
+  const samples = systemHistory?.gateway ?? [];
+  const span = samples.length > 1 ? formatDuration(samples.at(-1)!.at - samples[0].at) : "";
   return html`${system.load !== undefined && system.cpuCount && meter("CPU load", (system.load / system.cpuCount) * 100, `${system.load.toFixed(1)} on ${plural(system.cpuCount, "core")}`)}
 ${memory !== undefined && meter("Memory", memory, free(system.memoryFree), MEMORY_WARN_PERCENT)}
 ${disk !== undefined && meter("Disk", disk, free(system.diskFree), DISK_WARN_PERCENT)}
 ${facts([
-    ["Load trend", loads.length > 1 && sparkline("Load average, recent samples", loads)],
+    ["Load trend", trend("Load", span, samples.map((sample) => sample.load))],
+    ["Memory trend", trend("Memory", span, samples.map((sample) => sample.memoryPercent), 100)],
+    ["Disk trend", trend("Disk", span, samples.map((sample) => sample.diskPercent), 100)],
     ["Event loop", html`${badge(system.loopDegraded ? "warn" : "ok", system.loopDegraded ? "degraded" : "healthy")}${system.loopDelayMs !== undefined && html` <span class="dim">p99 ${Math.round(system.loopDelayMs)}ms</span>`}`],
     ["Gateway memory", system.rss !== undefined && formatBytes(system.rss)],
     ["Uptime", system.uptimeMs !== undefined && formatDuration(system.uptimeMs)],
@@ -153,6 +179,10 @@ export function agents(state: DashboardState, isPrivate: boolean): Html {
   )}</ul>`;
 }
 
+const WAITING_FOR: Record<string, string> = { children: "waiting on subagents", "background-command": "waiting on a command", message: "waiting for a message" };
+
+const failed = (session: SessionRow) => !session.running && /fail|error|timeout/.test(session.status ?? "");
+
 export function sessions(state: DashboardState): Html {
   if (state.sessions.length === 0) return none(state, "No sessions.");
   const agentName = new Map(state.agents.map((agent) => [agent.id, agent.name ?? agent.id]));
@@ -163,7 +193,7 @@ export function sessions(state: DashboardState): Html {
     "Sessions, running first, then most recent",
     [{ label: "Session" }, { label: "Agent", hint: "wide" }, { label: "Model", hint: "wide" }, { label: "Context", hint: "num" }, { label: "Active", hint: "num" }],
     ordered.map((s) => [
-      html`<span class="strong">${s.title}</span>${s.running && html` ${badge("ok", "running")}`}${!s.running && s.status && s.status !== "done" && html` ${badge(/fail|error|timeout/.test(s.status) ? "error" : "muted", s.status)}`}${s.channel && html` <span class="dim">${s.channel}</span>`}`,
+      html`<span class="strong">${s.title}</span>${s.running && html` ${badge("ok", "running")}`}${!s.running && s.status && s.status !== "done" && html` ${badge(failed(s) ? "error" : "muted", s.status)}`}${s.waitingFor && html` ${badge("muted", WAITING_FOR[s.waitingFor] ?? "waiting")}`}${s.channel && html` <span class="dim">${s.channel}</span>`}${failed(s) && s.lastError && html`<p class="text-terminal-error clamp">${s.lastError}</p>`}`,
       agentName.get(s.agentId) ?? s.agentId,
       s.model ?? "default",
       contextCell(s.totalTokens, s.contextTokens),
@@ -179,6 +209,35 @@ function contextCell(total: number | undefined, window: number | undefined): str
 }
 
 // --- Automation ------------------------------------------------------------
+
+const RUN_WORD: Record<JobRun["outcome"], string> = { ok: "ok", failed: "failed", undelivered: "not delivered", skipped: "skipped" };
+
+/** One tick per run, oldest first. Failures are taller, so color is not the only sign. */
+function recentRuns(runs: JobRun[]): Html | string {
+  if (runs.length === 0) return "";
+  const bad = runs.filter((run) => run.outcome === "failed").length;
+  const summary = bad ? `${bad} of ${runs.length} failed` : `${runs.length} without failure`;
+  return html`<span class="runs" role="img" aria-label="Last runs: ${summary}">${runs.map((run) => {
+    const took = run.durationMs === undefined ? "" : `, took ${formatDuration(run.durationMs)}`;
+    return html`<span class="run-${run.outcome}" title="${new Date(run.at).toLocaleString()}: ${RUN_WORD[run.outcome]}${took}"></span>`;
+  })}</span>${bad > 0 && html` <span class="dim">${bad}/${runs.length} failed</span>`}`;
+}
+
+export function backups(state: DashboardState): Html {
+  if (state.backups.length === 0) return none(state, "No backups recorded by OpenClaw.");
+  return table(
+    "Backups",
+    [{ label: "Backup" }, { label: "Status" }, { label: "Last good", hint: "num" }, { label: "Size", hint: "wide num" }, { label: "Every", hint: "wide num" }, { label: "Next", hint: "num" }],
+    state.backups.map((backup) => [
+      html`<span class="strong">${backup.name}</span> <span class="dim">${backup.kind}</span>${backup.error && html`<p class="text-terminal-error clamp">${backup.error}</p>`}`,
+      backup.failed ? badge("error", "failed") : backup.pushFailed ? badge("warn", "not copied") : backup.lastOkAt ? badge("ok", "ok") : badge("muted", "not run yet"),
+      age(backup.lastOkAt, "never"),
+      backup.bytes === undefined ? "" : formatBytes(backup.bytes),
+      backup.everyMs === undefined ? "" : formatDuration(backup.everyMs),
+      age(backup.nextRunAt, "–"),
+    ]),
+  );
+}
 
 export function jobs(state: DashboardState, isPrivate: boolean): Html {
   const cron = state.summary?.cron;
@@ -196,7 +255,7 @@ export function jobs(state: DashboardState, isPrivate: boolean): Html {
   const ordered = [...state.cronJobs].sort((a, b) => rank(a) - rank(b) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity));
   return table(
     "Scheduled jobs, failing first",
-    [{ label: "Job" }, { label: "Last run" }, { label: "Schedule", hint: "wide" }, { label: "Agent", hint: "wide" }, { label: "Took", hint: "wide num" }, { label: "Next", hint: "num" }],
+    [{ label: "Job" }, { label: "Last run" }, { label: "Recent runs", hint: "wide" }, { label: "Schedule", hint: "wide" }, { label: "Agent", hint: "wide" }, { label: "Took", hint: "wide num" }, { label: "Next", hint: "num" }],
     ordered.map((job) => {
       const [tone, word]: readonly [Tone, string] = !job.enabled
         ? job.autoDisabled
@@ -212,6 +271,7 @@ export function jobs(state: DashboardState, isPrivate: boolean): Html {
       return [
         html`<span class="strong">${job.name}</span>${isFailing(job) && job.lastError && html`<p class="text-terminal-error clamp">${job.lastError}</p>`}`,
         html`${badge(tone, word)} <span class="dim">${age(job.lastRunAt)}</span>`,
+        recentRuns(state.jobRuns[job.id] ?? []),
         job.schedule,
         job.agentId ?? "",
         job.lastDurationMs === undefined ? "" : formatDuration(job.lastDurationMs),
@@ -265,7 +325,7 @@ export function breakdown(state: DashboardState): Html {
   };
   const calls = data.tools.reduce((sum, tool) => sum + tool.calls, 0);
   return html`<div class="columns">${shares("By model", data.models)}${shares("By agent", data.agents.map((item) => ({ ...item, name: agentName.get(item.name) ?? item.name })))}
-${data.tools.length > 0 && html`<section><h4>Tool calls</h4>${data.tools.slice(0, 5).map((tool) => share(tool.name, tool.calls, calls, formatCount(tool.calls)))}</section>`}</div>`;
+${data.tools.length > 0 && html`<section><h4>Tool calls</h4>${data.tools.slice(0, 5).map((tool) => share(tool.name, tool.calls, calls, formatCount(tool.calls)))}</section>`}${data.sessions.length > 0 && html`<section><h4>Most expensive sessions</h4>${data.sessions.slice(0, 5).map((item) => share(item.name, item.cost, data.cost, `$${item.cost.toFixed(2)} · ${formatCount(item.tokens)}`))}</section>`}</div>`;
 }
 
 const AUTH_TONE: Record<string, Tone> = { ok: "ok", static: "ok", expiring: "warn", expired: "error", missing: "warn" };
@@ -321,17 +381,23 @@ ${blocked.length > 0 &&
 
 // --- Infrastructure --------------------------------------------------------
 
+function nodeTrend(state: DashboardState, id: string): Html | false {
+  const samples = state.systemHistory?.nodes[id] ?? [];
+  return samples.length > 1 && trend("Load", formatDuration(samples.at(-1)!.at - samples[0].at), samples.map((sample) => sample.load));
+}
+
 export function nodes(state: DashboardState): Html {
   if (state.nodes.length === 0) return none(state, "No paired nodes.");
   const percent = (value: number | undefined) => (value === undefined ? "–" : `${Math.round(value)}%`);
   return table(
     "Nodes",
-    [{ label: "Node" }, { label: "Status" }, { label: "Version", hint: "wide" }, { label: "Load", hint: "wide num" }, { label: "Memory", hint: "num" }, { label: "Seen", hint: "num" }],
+    [{ label: "Node" }, { label: "Status" }, { label: "Version", hint: "wide" }, { label: "Load", hint: "wide num" }, { label: "Load trend", hint: "wide num" }, { label: "Memory", hint: "num" }, { label: "Seen", hint: "num" }],
     state.nodes.map((node) => [
       html`<span class="strong">${node.name}</span>${node.platform && html` <span class="dim">${node.platform}</span>`}`,
       node.pendingApproval ? badge("warn", "needs approval") : badge(node.connected ? "ok" : "muted", node.connected ? "connected" : "offline"),
       html`${node.version ?? "–"}${node.updateRequired && html` ${badge("warn", "update")}`}`,
       percent(node.load !== undefined && node.cpuCount ? (node.load / node.cpuCount) * 100 : undefined),
+      nodeTrend(state, node.id) || "",
       percent(usedPercent(node.memoryTotal, node.memoryFree)),
       node.connected ? "now" : age(node.lastSeenAt, "–"),
     ]),

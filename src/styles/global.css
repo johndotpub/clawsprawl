@@ -454,6 +454,15 @@ h4 {
   color: var(--color-terminal-muted);
 }
 
+/* Attention items link to the panel behind them. Clear of the sticky nav. */
+.panel-body {
+  scroll-margin-top: 96px;
+}
+
+.rows a:hover {
+  text-decoration: underline;
+}
+
 /* ---- Charts ----------------------------------------------------------- */
 
 .meter {
@@ -487,9 +496,41 @@ h4 {
 }
 
 .sparkline {
+  display: inline-block;
+  vertical-align: middle;
   width: 120px;
   height: 24px;
   color: var(--color-terminal-cyan);
+}
+
+/* Recent runs of a job: short ticks, tall when one failed. */
+.runs {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+
+.runs > span {
+  width: 4px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--color-terminal-green);
+}
+
+.runs > .run-failed {
+  height: 14px;
+  background: var(--color-terminal-error);
+}
+
+.runs > .run-undelivered {
+  height: 11px;
+  background: var(--color-terminal-amber);
+}
+
+.runs > .run-skipped {
+  height: 3px;
+  background: var(--color-terminal-muted);
 }
 
 .bars {
@@ -640,6 +681,37 @@ h4 {
   width: 60%;
 }
 
+/* ---- Wall view (/?wall) ------------------------------------------------ */
+
+@media (min-width: 1024px) {
+  /* Agents beside the problems and channels, not below them. */
+  .wall [data-private="true"] [data-panel="agents"] {
+    grid-area: 1 / 3 / span 2 / 4;
+  }
+
+  .wall .panel-body {
+    max-height: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .wall {
+    zoom: 1.5;
+  }
+}
+
+@media (min-width: 2560px) {
+  .wall {
+    zoom: 2;
+  }
+}
+
+@media (min-width: 3840px) {
+  .wall {
+    zoom: 3;
+  }
+}
+
 /* On phones the page itself scrolls: no charts hidden in a nested scroller. */
 @media (max-width: 1023px) {
   #panel-usage,
@@ -655,7 +727,8 @@ h4 {
   }
 
   .meter-track > div,
-  .bar > div {
+  .bar > div,
+  .runs > span {
     background: Highlight;
     forced-color-adjust: none;
   }

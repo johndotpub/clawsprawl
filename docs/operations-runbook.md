@@ -47,7 +47,28 @@ It keeps retrying unreachable gateways and pending approvals by itself. After ch
 
 ## Monitoring
 
-For an uptime check, poll `/api/public/dashboard.json` and alert when `summary.status` is not `ok` or `stale` is true. With an operator session:
+| Route | Use it for |
+|---|---|
+| `GET /healthz` | Restart checks. **200** while the process runs, whatever the gateway does. The container image uses it |
+| `GET /readyz` | Uptime monitors such as Better Stack. **503** when the gateway is unreachable or the data is stale |
+| `GET /api/public/dashboard.json` | Finer checks: `summary.status` is `ok`, `degraded` or `down` |
+
+## Alerts
+
+Set `CLAWSPRAWL_ALERT_WEBHOOK_URL` and ClawSprawl posts when something enters or leaves **Needs attention**, after two checks 30 seconds apart agree.
+
+- **Discord:** paste a channel webhook URL. The message is ready to read, and gateway text cannot ping anyone.
+- **n8n and others:** use `raised` and `resolved`, each a list of `{ tone, area, key, text, detail }`. `key` stays the same for as long as a problem lasts.
+
+Errors only by default; `CLAWSPRAWL_ALERT_LEVEL=warn` adds warnings. A failed delivery is retried. A restart repeats alerts for problems that are still open. Messages contain the gateway's error text, so send them somewhere private.
+
+## Wall view
+
+Open `/?wall` on a big screen: status, problems, channels and agents in large type, and the screen stays awake. An operator session ends after 24 hours at most, and then the screen falls back to the public view.
+
+## Sign-ins
+
+With an operator session, `/api/private/health.json` gives the connection details:
 
 ```sh
 curl -s -c jar -X POST -H "Authorization: Bearer $CLAWSPRAWL_PRIVATE_TOKEN" https://dash.example.com/api/private/session

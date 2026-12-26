@@ -56,7 +56,7 @@ test.describe('operator view', () => {
     const expected: Record<string, string> = {
       attention: 'mail-digest failed 3 times in a row', gateway: 'Ubuntu 26.04 LTS', channels: '@sprawl-bot', agents: 'Molt', sessions: '62% of 200k',
       jobs: 'every 30m', usage: '$59.01', breakdown: 'claude-opus-5-6', quotas: 'OpenAI', models: 'Llama 4', tools: 'web_search', skills: 'NOTION_API_KEY', nodes: 'atlas', clients: 'workstation',
-      queues: 'working', memory: 'ready', feed: 'session.tool', audit: 'tool.action.finished',
+      queues: 'working', backups: 'workspace', memory: 'ready', feed: 'session.tool', audit: 'tool.action.finished',
     };
     for (const [id, text] of Object.entries(expected)) await expect(panel(page, id), id).toContainText(text);
     await expect(page.locator('article')).toHaveCount(Object.keys(expected).length);
@@ -93,6 +93,35 @@ test.describe('operator view', () => {
     await expect(panel(page, 'jobs')).toContainText('heartbeat');
     expect(await noOverflow(page)).toBe(true);
   });
+});
+
+test.describe('monitoring', () => {
+  test('health endpoints answer, and the tab shows trouble', async ({ page, request }) => {
+    expect(await (await request.get(`${URLS.public}/healthz`)).json()).toEqual({ ok: true });
+    const ready = await request.get(`${URLS.public}/readyz`);
+    expect([ready.status(), await ready.json()]).toEqual([200, { ok: true }]);
+    await page.goto(URLS.insecure);
+    await expect(page).toHaveTitle(/^\(2\) degraded · /);
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /^data:image/);
+  });
+
+  test('a problem links to its panel', async ({ page }) => {
+    await page.goto(URLS.insecure);
+    await panel(page, 'attention').getByRole('link', { name: /mail-digest/ }).click();
+    await expect(panel(page, 'jobs')).toBeInViewport();
+  });
+
+  for (const [view, url] of [['public', URLS.public], ['operator', URLS.insecure]] as const) {
+    test(`the ${view} wall view fits one TV screen`, async ({ page }) => {
+      const errors = watchErrors(page);
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.goto(`${url}/?wall`);
+      await expect(panel(page, 'agents')).toContainText('Molt');
+      await expect(page.locator('#cs-theme-select, footer, .section-nav')).toHaveCount(0);
+      expect(await page.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, document.documentElement.scrollHeight <= innerHeight])).toEqual([true, true]);
+      expect(errors).toEqual([]);
+    });
+  }
 });
 
 test.describe('operator login', () => {

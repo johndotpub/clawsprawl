@@ -9,11 +9,13 @@ import { BUILTIN_THEMES } from '../config/themes/presets';
 interface Props {
   title?: string;
   description?: string;
+  wall?: boolean;
 }
 
 const {
   title = 'ClawSprawl',
-  description = 'Live status of an OpenClaw agent fleet.'
+  description = 'Live status of an OpenClaw agent fleet.',
+  wall = false
 } = Astro.props;
 
 const theme = activeTheme();
@@ -52,7 +54,7 @@ const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null
     <!-- Blocking on purpose: a saved theme must apply before the first paint. -->
     <script is:inline src="/theme.js" data-themes={themeIds}></script>
   </head>
-  <body class="h-full">
+  <body class:list={["h-full", { wall }]}>
     <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-terminal-bg focus:px-4 focus:py-2 focus:text-terminal-accent">
       Skip to main content
     </a>

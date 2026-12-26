@@ -12,9 +12,10 @@ interface Props {
   privateViewEnabled: boolean;
   privateConfigured: boolean;
   accessMode: ClawSprawlMode;
+  wall: boolean;
 }
 
-const { privateViewEnabled, privateConfigured, accessMode } = Astro.props;
+const { privateViewEnabled, privateConfigured, accessMode, wall } = Astro.props;
 // Gateway-dependent panels are left out: the notice never promises them.
 const operatorOnly = PANELS.filter((panel) => !panel.public && !panel.requires).map((panel) => panel.title.toLowerCase());
 const unlockHint = privateConfigured
@@ -24,10 +25,10 @@ const unlockHint = privateConfigured
     : 'Set CLAWSPRAWL_PRIVATE_TOKEN to enable it.';
 ---
 
-<div id="dashboard" data-private={String(privateViewEnabled)}>
+<div id="dashboard" data-private={String(privateViewEnabled)} data-wall={String(wall)}>
   <p id="shutdown-banner" class="banner" role="alert" hidden></p>
 
-  {visibleSections(privateViewEnabled).map((section) => (
+  {visibleSections(privateViewEnabled, wall).map((section) => (
     <section id={section.id} aria-labelledby={`${section.id}-title`}>
       <h2 id={`${section.id}-title`} class="section-title">{section.title}</h2>
       <div class="panel-grid">
@@ -52,7 +53,7 @@ const unlockHint = privateConfigured
     </section>
   ))}
 
-  {!privateViewEnabled && (
+  {!privateViewEnabled && !wall && (
     <aside class="panel operator-notice" aria-label="Operator view">
       <p>Operators also see: {operatorOnly.join(", ")}.</p>
       <p class="dim">{unlockHint}</p>

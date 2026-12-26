@@ -11,6 +11,8 @@ const SYSTEM = { host: "h", os: "linux", loopDegraded: false, loopReasons: [] };
 const HEALTH = { ok: true, channels: [], pluginErrors: [], crashes: 0 };
 const STATUS = { failedPlugins: [], degradedPlugins: [], degradedSecrets: [], modelRuntimeDegraded: false };
 
+const BACKUP = { name: "work", kind: "git", failed: false, pushFailed: false };
+
 describe("buildAttention", () => {
   it("is empty for a healthy fleet", () => {
     expect(quiet({ health: HEALTH, status: STATUS, system: SYSTEM, scheduler: { enabled: true }, cronJobs: [{ ...JOB, lastStatus: "ok" }] })).toEqual([]);
@@ -48,6 +50,9 @@ describe("buildAttention", () => {
     [{ memory: { agentId: "a", provider: "p", embedding: "failed" } }, "warn Memory: Embedding provider is failing"],
     [{ nodes: [{ ...NODE, pendingApproval: true, updateRequired: true }] }, "warn Node: edge is waiting for approval"],
     [{ lanes: [{ lane: "cron", active: 0, queued: 1, draining: false, blockedBy: "main" }] }, "warn Queue: cron is full"],
+    [{ backups: [{ ...BACKUP, failed: true }] }, "error Backup: work failed"],
+    [{ backups: [{ ...BACKUP, pushFailed: true }] }, "warn Backup: work was not copied off the host"],
+    [{ backups: [{ ...BACKUP, everyMs: 10, lastOkAt: -21 }] }, "warn Backup: work is overdue"],
     [{ updateAvailable: { currentVersion: "1", latestVersion: "2", channel: "stable" } }, "warn Update: OpenClaw 2 is available"],
     [{ lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionState: "reconnecting" }, "error Connection: Contact lost, reconnecting"],
     [{ lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionState: "connected" }, "error Connection: No fresh data"],
@@ -60,6 +65,15 @@ describe("buildAttention", () => {
   it("says how old the data is when contact is lost", () => {
     const lost = { ...sampleSnapshot(), lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionError: { code: "X", hint: "Do this." } };
     expect(buildAttention(lost, 120_000)[0]?.detail).toBe("Do this. Showing data from 2m ago.");
+  });
+
+  it("does not call a backup overdue before two intervals, or keep a schedule nobody set", () => {
+    expect(quiet({ backups: [{ ...BACKUP, everyMs: 10, lastOkAt: -20 }, { ...BACKUP, lastOkAt: -1e9 }] })).toEqual([]);
+  });
+
+  it("keeps an item's key while its wording changes", () => {
+    const keyOf = (consecutiveErrors: number) => buildAttention({ ...emptySnapshot(), cronJobs: [{ ...JOB, lastStatus: "error", consecutiveErrors }] })[0].key;
+    expect(keyOf(2)).toBe(keyOf(3));
   });
 
   it("does not call a busy queue a problem", () => {

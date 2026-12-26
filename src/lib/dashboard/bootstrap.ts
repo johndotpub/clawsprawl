@@ -6,9 +6,9 @@
  * session cookie.
  */
 import { EVENT_GROUPS, type EventGroup } from "./events";
-import { badge, empty, skeleton, type Html } from "./html";
+import { badge, empty, skeleton, type Html, type Tone } from "./html";
 import { visiblePanels } from "./panels";
-import { announce, feed, fleetStatus, kpis } from "./renderers";
+import { announce, feed, fleetStatus, kpis, tabTitle } from "./renderers";
 import { DashboardStore, type DashboardState } from "./store";
 
 export const CONFIG = {
@@ -30,13 +30,29 @@ function setText(id: string, text: string): void {
   if (node && node.textContent !== text) node.textContent = text;
 }
 
+/** The favicon, or a plain warning or error light. */
+function tabIcon(tone: Tone): string {
+  const color = { warn: "%23ffb000", error: "%23ff4d4f", ok: "", muted: "" }[tone];
+  return color ? `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='${color}'/></svg>` : "/favicon.svg";
+}
+
+/** Keep a wall screen awake. The browser drops the lock whenever the page is hidden. */
+function keepAwake(): void {
+  const lock = () => {
+    if (document.visibilityState === "visible") navigator.wakeLock?.request("screen").catch(() => {});
+  };
+  lock();
+  document.addEventListener("visibilitychange", lock);
+}
+
 export function initDashboard(): void {
   const root = byId("dashboard");
   if (!root) return;
   const isPrivate = root.dataset.private === "true";
   const api = `/api/${isPrivate ? "private" : "public"}`;
+  const wall = root.dataset.wall === "true";
   const store = new DashboardStore();
-  const panels = visiblePanels(isPrivate).flatMap((panel) => {
+  const panels = visiblePanels(isPrivate, wall).flatMap((panel) => {
     const node = byId(`panel-${panel.id}`);
     return node ? [{ panel, node }] : [];
   });
@@ -73,10 +89,17 @@ export function initDashboard(): void {
     node.innerHTML = markup;
   };
 
+  const pageName = document.title;
+  const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+
   const render = (state: DashboardState): void => {
     setHtml(byId("fleet-status"), badge(...fleetStatus(state)));
     for (const [name, value] of Object.entries(kpis(state))) setText(`kpi-${name}`, value);
     setText("fleet-announcement", announce(state));
+    const title = tabTitle(state, pageName);
+    if (document.title !== title) document.title = title;
+    const icon = tabIcon(fleetStatus(state)[0]);
+    if (iconLink && iconLink.getAttribute("href") !== icon) iconLink.href = icon;
 
     const { shutdown } = state;
     const banner = byId("shutdown-banner");
@@ -206,6 +229,7 @@ export function initDashboard(): void {
   });
 
   trackSection();
+  if (wall) keepAwake();
 
   // --- Start ---------------------------------------------------------------
 

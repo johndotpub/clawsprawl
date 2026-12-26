@@ -76,11 +76,11 @@ export function buildFleet(now = Date.now()) {
       sessions: [
         session(now, 'main', 'discord:ops-room', 'Incident: email channel', 1, { hasActiveRun: true, activeRunIds: ['r1'], channel: 'discord', model: 'claude-opus-5-6', totalTokens: 124_000 }),
         session(now, 'ops', 'cron:backup', 'Nightly backup check', 3, { hasActiveRun: true, activeRunIds: ['r2'], model: 'llama-4', totalTokens: 18_400, contextTokens: 256_000 }),
-        session(now, 'main', 'main', 'Main session', 22, { model: 'claude-opus-5-6', totalTokens: 61_000 }),
+        session(now, 'main', 'main', 'Main session', 22, { yieldWaitReasons: ['children'], model: 'claude-opus-5-6', totalTokens: 61_000 }),
         session(now, 'scout', 'research', 'Release notes digest', 95, { model: 'gpt-6-luna', totalTokens: 143_000, contextTokens: 400_000 }),
         session(now, 'scribe', 'docs', 'Runbook rewrite', 240, { model: 'mistral-small', totalTokens: 9_800, contextTokens: 128_000 }),
         session(now, 'ops', 'telegram:oncall', 'On-call questions', 600, { channel: 'telegram', model: 'llama-4', totalTokens: 33_000, contextTokens: 256_000 }),
-        session(now, 'scout', 'crawl', 'Dependency crawl', 1500, { status: 'failed', model: 'gpt-6-luna', totalTokens: 212_000, contextTokens: 400_000 }),
+        session(now, 'scout', 'crawl', 'Dependency crawl', 1500, { status: 'failed', lastRunError: 'Model request timed out after 600s', model: 'gpt-6-luna', totalTokens: 212_000, contextTokens: 400_000 }),
       ],
     },
     'cron.list': {
@@ -94,14 +94,23 @@ export function buildFleet(now = Date.now()) {
         job('job-6', 'old-report', { kind: 'cron', expr: '0 0 * * 0' }, { lastRunAtMs: now - 40 * DAY, lastRunStatus: 'error', lastError: 'retired', consecutiveErrors: 1 }, { enabled: false }),
       ],
     },
+    'cron.runs': {
+      total: 60, hasMore: false,
+      entries: [['job-1', 30 * MINUTE, 19 * MINUTE, []], ['job-2', DAY, 15 * HOUR, [0, 1, 2, 9]], ['job-3', DAY, DAY, [4]], ['job-4', 6 * HOUR, 4 * HOUR, []]].flatMap(([jobId, every, last, failed]) =>
+        Array.from({ length: 15 }, (_, i) => ({
+          ts: now - last - i * every, jobId, action: 'finished', runAtMs: now - last - i * every, durationMs: 4_000 + ((i * 7) % 5) * 300, summary: 'private-run-output',
+          ...(failed.includes(i) ? { status: 'error', completionStatus: 'failed', error: 'private-run-output' } : jobId === 'job-4' && i === 6 ? { status: 'ok', completionStatus: 'failed', deliveryStatus: 'not-delivered' } : { status: 'ok', completionStatus: 'succeeded' }),
+        }))),
+    },
     'cron.status': { enabled: true, jobs: 5, nextWakeAtMs: now + 11 * MINUTE, sqlitePath: '/srv/openclaw/private-path.sqlite' },
     'system.info': {
       machineName: 'harbor', hostname: 'harbor', platform: 'linux', osLabel: 'Ubuntu 26.04 LTS', nodeVersion: 'v26.15.1', uptimeMs: 6 * DAY + 4 * HOUR, cpuCount: 16,
       loadAverage: [5.4, 4.9, 4.1], memoryTotalBytes: 64 * GB, memoryFreeBytes: 23.7 * GB, diskTotalBytes: 1000 * GB, diskAvailableBytes: 162 * GB, eventLoop, processMemory: { rssBytes: 1.24 * GB },
     },
     'systems.history': {
-      sampledAtMs: now, intervalMs: MINUTE, nodes: [],
-      gateway: [3.1, 3.4, 3.2, 4.0, 4.4, 4.1, 5.2, 6.8, 7.4, 6.1, 5.5, 4.8, 4.6, 5.0, 5.4].map((load, i, all) => ({ atMs: now - (all.length - i) * MINUTE, loadAverage: [load, 4, 4], memoryTotalBytes: 64 * GB, memoryFreeBytes: (26 - i * 0.15) * GB })),
+      sampledAtMs: now, intervalMs: MINUTE,
+      nodes: [['n1', 24, 7.2], ['n2', 12, 1.1]].map(([nodeId, cores, load]) => ({ nodeId, samples: Array.from({ length: 24 }, (_, i) => ({ atMs: now - (24 - i) * 15 * MINUTE, loadAverage: [load * (0.6 + 0.4 * Math.sin(i / 3) ** 2), load, load], memoryTotalBytes: 64 * GB, memoryFreeBytes: cores * GB })) })),
+      gateway: [3.1, 3.4, 3.2, 4.0, 4.4, 4.1, 5.2, 6.8, 7.4, 6.1, 5.5, 4.8, 4.6, 5.0, 5.4].map((load, i, all) => ({ atMs: now - (all.length - i) * 24 * MINUTE, loadAverage: [load, 4, 4], memoryTotalBytes: 64 * GB, memoryFreeBytes: (26 - i * 0.15) * GB, diskTotalBytes: 1000 * GB, diskAvailableBytes: (190 - i * 2) * GB })),
     },
     'diagnostics.lanes': { ts: now, lanes: [lane('main', 1, 0, 4), lane('cron', 1, 2, 2), lane('subagent', 0, 0, 8), lane('active-memory', 0, 0, 8), lane('delivery', 0, 1, 1, { blockedBy: null }), lane('compaction', 0, 0, 1)] },
     'system-presence': [
@@ -129,7 +138,8 @@ export function buildFleet(now = Date.now()) {
     },
     'usage.cost': { updatedAt: now, days: 30, daily, totals: { input: sum('input'), output: sum('output'), cacheRead: sum('cacheRead'), cacheWrite: 0, totalTokens: sum('totalTokens'), totalCost: sum('totalCost') } },
     'sessions.usage': {
-      totals: {},
+      totals: { totalCost: sum('totalCost') },
+      sessions: [['Incident: email channel', 14.2, 26e6], ['Dependency crawl', 11.75, 19e6], ['Release notes digest', 6.1, 9.4e6]].map(([label, totalCost, totalTokens], i) => ({ key: `agent:main:s${i}`, label, agentId: 'main', usage: { totalCost, totalTokens } })),
       aggregates: {
         byModel: [['anthropic', 'claude-opus-5-6', 0.52, 41.2], ['ollama', 'llama-4', 0.24, 0], ['openai', 'gpt-6-luna', 0.19, 17.81], ['ollama', 'mistral-small', 0.05, 0]].map(([provider, model, part, totalCost]) => ({ provider, model, count: 10, totals: { totalTokens: Math.round(sum('totalTokens') * part), totalCost } })),
         byAgent: [['main', 0.48, 36.4], ['scout', 0.27, 22.61], ['ops', 0.2, 0], ['scribe', 0.05, 0]].map(([agentId, part, totalCost]) => ({ agentId, totals: { totalTokens: Math.round(sum('totalTokens') * part), totalCost } })),
@@ -177,6 +187,14 @@ export function buildFleet(now = Date.now()) {
         { name: 'camsnap', source: 'openclaw-bundled', eligible: false, disabled: false, missing: { bins: ['camsnap'], env: [] } },
         { name: 'trello', source: 'openclaw-bundled', eligible: false, disabled: true, missing: { bins: [], env: ['TRELLO_API_KEY'] } },
       ],
+    },
+    'backup.status': {
+      locations: [],
+      targets: [
+        { kind: 'git', target: '/srv/openclaw/private-path/workspace', latest: { id: 'b1', createdAt: now - 5 * HOUR, archivePath: '/srv/openclaw/private-path/b1', status: 'ok', kind: 'git', bytes: 48 * 1024 ** 2 } },
+        { kind: 'sqlite-snapshot', target: 'state', latest: { id: 'b2', createdAt: now - 6 * HOUR, archivePath: '/srv/openclaw/private-path/b2', status: 'ok', kind: 'sqlite-snapshot', bytes: 312 * 1024 ** 2 } },
+      ],
+      schedules: [{ id: 's1', mode: 'git', target: '/srv/openclaw/private-path/workspace', enabled: true, everyMs: DAY, nextRunAtMs: now + 19 * HOUR }],
     },
     'doctor.memory.status': { agentId: 'main', provider: 'ollama', embedding: { ok: true, checked: true } },
   };

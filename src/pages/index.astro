@@ -8,14 +8,17 @@ import { getAccessState } from '../lib/auth/access';
 const profile = activeProfile();
 const pageTitle = `ClawSprawl: ${profile.label}`;
 const accessState = getAccessState(Astro.cookies);
+/** `/?wall`: status, problems, channels and agents, large enough to read across a room. */
+const wall = Astro.url.searchParams.has('wall');
 ---
 
-<Base title={pageTitle} description={`Live status for ${profile.label}.`}>
+<Base title={pageTitle} description={`Live status for ${profile.label}.`} wall={wall}>
   <SiteHeader
     title={profile.heroTitle}
     privateViewEnabled={accessState.privateViewEnabled}
     privateConfigured={accessState.privateConfigured}
     insecureModeEnabled={accessState.insecureModeEnabled}
+    wall={wall}
   />
   <main id="main-content" class="page">
     <h1 class="sr-only">{pageTitle}</h1>
@@ -23,10 +26,13 @@ const accessState = getAccessState(Astro.cookies);
       privateViewEnabled={accessState.privateViewEnabled}
       privateConfigured={accessState.privateConfigured}
       accessMode={accessState.mode}
+      wall={wall}
     />
   </main>
-  <footer class="page dim">
-    <p>{profile.heroDescription}</p>
-    <p><a href="https://github.com/johndotpub/clawsprawl">ClawSprawl</a> is open source under the Unlicense.</p>
-  </footer>
+  {!wall && (
+    <footer class="page dim">
+      <p>{profile.heroDescription}</p>
+      <p><a href="/?wall">Wall view</a> for a big screen. <a href="https://github.com/johndotpub/clawsprawl">ClawSprawl</a> is open source under the Unlicense.</p>
+    </footer>
+  )}
 </Base>

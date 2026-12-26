@@ -31,6 +31,8 @@ A failed read keeps the last good data. If a whole fast refresh returns nothing,
 | `src/lib/dashboard/summary.ts`, `public-private.ts` | What the public may see |
 | `src/lib/dashboard/panels.ts`, `renderers.ts`, `html.ts` | Panel registry, panel content, auto-escaping templates |
 | `src/lib/dashboard/bootstrap.ts` | Browser runtime |
+| `src/lib/server/alerts.ts` | Webhook alerts, from the same rules |
+| `server.mjs` | Production entry: signals, and connecting before the first visitor |
 | `src/lib/auth/access.ts`, `src/middleware.ts` | Access modes, operator sessions, headers |
 
 ## Public data
@@ -51,17 +53,18 @@ All need only `operator.read`, except `system-presence`, which needs `operator.s
 | fast | `status`, `health` | Gateway, Channels, Needs attention |
 | fast | `channels.status` | Channels |
 | fast | `agents.list`, `sessions.list` | Agents, Sessions |
-| fast | `cron.list`, `cron.status` | Scheduled jobs |
+| fast | `cron.list`, `cron.runs`, `cron.status` | Scheduled jobs |
 | fast | `system.info` | Gateway |
 | fast | `diagnostics.lanes` | Work queues |
 | fast | `system-presence` | Clients |
 | fast | `node.list` | Nodes |
 | fast | `audit.activity.list` | Audit trail |
-| slow | `systems.history` | Gateway load trend |
+| slow | `systems.history` | Six-hour trends in Gateway and Nodes |
 | slow | `usage.cost`, `sessions.usage` | Token usage, Where tokens go |
 | slow | `usage.status`, `models.authStatus`, `mcp.authStatus` | Quotas & sign-ins |
 | slow | `models.list`, `tools.catalog`, `skills.status` | Models, Tools, Skills |
 | slow | `doctor.memory.status` | Memory |
+| slow | `backup.status` | Backups |
 
 Verified against OpenClaw **2026.12.21** on protocol v4. A method the gateway does not offer is skipped, and the panels that depend on it are hidden or say they have no data.
 

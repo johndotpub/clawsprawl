@@ -22,6 +22,7 @@
   "private": false,
   "files": [
     "dist/",
+    "server.mjs",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -33,7 +34,7 @@
     "dev": "node --env-file-if-exists=.env node_modules/astro/bin/astro.mjs dev",
     "demo": "node scripts/demo.mjs",
     "build": "astro build",
-    "start": "NODE_ENV=production node --env-file-if-exists=.env --permission --allow-fs-read=. --allow-fs-read=/tmp --allow-fs-write=/tmp --allow-net dist/server/entry.mjs",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env --permission --allow-fs-read=. --allow-fs-read=/tmp --allow-fs-write=/tmp --allow-net server.mjs",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "astro check",
     "typecheck:native": "node node_modules/@typescript/native/bin/tsc --noEmit",

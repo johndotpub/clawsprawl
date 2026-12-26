@@ -71,6 +71,8 @@ describe("panels", () => {
     expect(new Set(PANELS.map((panel) => panel.id)).size).toBe(PANELS.length);
     expect(visiblePanels(false).map((panel) => panel.id)).toEqual(["gateway", "channels", "agents", "jobs", "usage"]);
     expect(visibleSections(false)).toHaveLength(1);
+    expect(visiblePanels(true, true).map((panel) => panel.id)).toEqual(["attention", "channels", "agents"]);
+    expect(visiblePanels(false, true).map((panel) => panel.id)).toEqual(["channels", "agents"]);
     expect(visibleSections(true).flatMap((section) => section.panels)).toHaveLength(PANELS.length);
   });
 
@@ -111,6 +113,12 @@ describe("header", () => {
     expect(r.fleetStatus(state)).toEqual(["warn", "degraded"]);
     expect(r.kpis(state)).toEqual({ agents: "2/4 busy", channels: "2/3 up", jobs: "4/5 healthy", updated: "just now" });
     expect(r.announce(state)).toBe("Fleet degraded. Channels 2/3 up. Jobs 4/5 healthy.");
+  });
+
+  it("puts trouble in the tab title", () => {
+    expect(r.tabTitle(sampleState(), "Lab")).toBe("(2) degraded · Lab");
+    expect(r.tabTitle({ ...sampleState(), summary: { ...sampleState().summary!, status: "ok" } }, "Lab")).toBe("Lab");
+    expect(r.tabTitle(initialState(), "Lab")).toBe("Lab");
   });
 
   it("says stale once the browser loses the data, but keeps offline", () => {
@@ -155,6 +163,22 @@ describe("operator panels", () => {
     expect(text(r.attention({ ...clear, connectionState: "connected" }))).toContain("all clear");
     expect(text(r.attention({ ...clear, connectionState: "connected", stale: true }))).not.toContain("all clear");
     expect(text(r.attention({ ...clear, connectionState: "error" }))).not.toContain("all clear");
+  });
+
+  it("link every problem to a panel that exists", () => {
+    const ids = PANELS.map((panel) => panel.id);
+    for (const panel of Object.values(r.AREA_PANEL)) expect(ids).toContain(panel);
+    expect(text(r.attention(state))).toMatch(/^2 errors, 3 warnings/);
+    expect(r.attention(state).toString()).toContain('<a href="#panel-jobs">');
+  });
+
+  it("show recent runs, session errors, costs and backups", () => {
+    expect(r.jobs(state, true).toString().match(/class="run-failed"/g)).toHaveLength(5);
+    expect(text(r.jobs(state, true))).toContain("4/15 failed");
+    expect(text(r.sessions(state))).toMatch(/waiting on subagents.*timed out after 600s/);
+    expect(text(r.breakdown(state))).toContain("Incident: email channel 24% $14.20 · 26M");
+    expect(text(r.backups(state))).toMatch(/workspace git ● ok 5h ago 50 MB 24h in 18h/);
+    expect(text(r.host(state))).toMatch(/Load trend 5h 36m.*Disk trend/);
   });
 
   it("show queue states", () => {

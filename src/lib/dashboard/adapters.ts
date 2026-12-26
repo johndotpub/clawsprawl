@@ -10,10 +10,12 @@ import type {
   AgentRow,
   AuditRow,
   AuthRow,
+  BackupRow,
   ChannelAccountRow,
   ChannelsInfo,
   CronJobRow,
   HealthInfo,
+  JobRun,
   LaneRow,
   McpAuthRow,
   MemoryInfo,
@@ -25,6 +27,7 @@ import type {
   SessionRow,
   SkillRow,
   StatusInfo,
+  SystemHistory,
   SystemInfo,
   SystemSample,
   ToolGroupRow,
@@ -127,6 +130,8 @@ export function normalizeSessions(payload: unknown): SessionRow[] {
         totalTokens: num(row.totalTokens),
         contextTokens: num(row.contextTokens),
         running: readRunning(row),
+        waitingFor: strings(row.yieldWaitReasons)[0],
+        lastError: str(row.lastRunError),
       }),
     ];
   });
@@ -169,6 +174,23 @@ export function normalizeCronJobs(payload: unknown): CronJobRow[] {
       }),
     ];
   });
+}
+
+const RUNS_SHOWN = 20;
+
+/** The last runs of each job, oldest first. Output and summaries stay behind. */
+export function normalizeJobRuns(payload: unknown): Record<string, JobRun[]> {
+  const byJob: Record<string, JobRun[]> = {};
+  for (const run of rows(payload, "entries")) {
+    const jobId = str(run.jobId);
+    const at = num(run.runAtMs) ?? num(run.ts);
+    if (!jobId || at === undefined) continue;
+    const worked = run.status === "ok";
+    const outcome = run.status === "skipped" ? "skipped" : !worked ? "failed" : run.completionStatus === "failed" ? "undelivered" : "ok";
+    (byJob[jobId] ??= []).push(compact({ at, outcome, durationMs: num(run.durationMs) }));
+  }
+  for (const [jobId, runs] of Object.entries(byJob)) byJob[jobId] = runs.sort((a, b) => a.at - b.at).slice(-RUNS_SHOWN);
+  return byJob;
 }
 
 export function normalizeScheduler(payload: unknown): SchedulerInfo {
@@ -281,15 +303,58 @@ export function usedPercent(total: number | undefined, free: number | undefined)
   return total && free !== undefined ? Math.min(100, Math.max(0, ((total - free) / total) * 100)) : undefined;
 }
 
-export function normalizeSystemHistory(payload: unknown): SystemSample[] {
-  return rows(payload, "gateway").flatMap((sample) => {
+const TREND_POINTS = 72;
+
+/** Host samples, thinned to what a sparkline can show. */
+function samples(payload: unknown, key: string): SystemSample[] {
+  const all = rows(payload, key);
+  const step = Math.ceil(all.length / TREND_POINTS);
+  return all.flatMap((sample, i) => {
     const at = num(sample.atMs);
-    if (at === undefined) return [];
+    // Counted from the end, so the newest sample always stays.
+    if (at === undefined || (all.length - 1 - i) % step !== 0) return [];
     return [
       compact({
         at,
         load: num((sample.loadAverage as unknown[] | undefined)?.[0]),
         memoryPercent: usedPercent(num(sample.memoryTotalBytes), num(sample.memoryFreeBytes)),
+        diskPercent: usedPercent(num(sample.diskTotalBytes), num(sample.diskAvailableBytes)),
+      }),
+    ];
+  });
+}
+
+export function normalizeSystemHistory(payload: unknown): SystemHistory {
+  const nodes = rows(payload, "nodes").flatMap((node) => (str(node.nodeId) ? [[str(node.nodeId)!, samples(node, "samples")] as const] : []));
+  return { gateway: samples(payload, "gateway"), nodes: Object.fromEntries(nodes) };
+}
+
+/** Backup targets may be file paths: only the last part is shown. */
+const baseName = (target: string) => target.split(/[\\/]/).filter(Boolean).at(-1) ?? target;
+
+export function normalizeBackups(payload: unknown): BackupRow[] {
+  const idOf = (row: Rec) => `${str(row.target) ?? ""}\n${str(row.namespace) ?? ""}`;
+  const schedules = new Map(rows(payload, "schedules").filter((row) => row.enabled === true).map((row) => [idOf(row), row]));
+  const targets = rows(payload, "targets");
+  const known = new Set(targets.map(idOf));
+  // A schedule that never ran has no target yet, which is worth showing.
+  return [...targets, ...[...schedules.values()].filter((row) => !known.has(idOf(row)))].flatMap((row) => {
+    const target = str(row.target);
+    if (!target) return [];
+    const latest = rec(row.latest);
+    const good = latest.status === "ok" ? latest : rec(row.latestOk);
+    const schedule = schedules.get(idOf(row));
+    return [
+      compact({
+        name: str(row.namespace) ? `${baseName(target)} (${str(row.namespace)})` : baseName(target),
+        kind: str(row.kind) ?? str(row.mode) ?? "backup",
+        lastOkAt: num(good.createdAt),
+        bytes: num(good.bytes),
+        failed: latest.status === "failed",
+        error: str(latest.error),
+        pushFailed: latest.pushFailed === true,
+        everyMs: num(schedule?.everyMs),
+        nextRunAt: num(schedule?.nextRunAtMs),
       }),
     ];
   });
@@ -439,6 +504,11 @@ export function normalizeBreakdown(payload: unknown): UsageBreakdown {
     tools: rows(rec(aggregates.tools), "tools")
       .flatMap((tool) => (str(tool.name) ? [{ name: str(tool.name)!, calls: num(tool.count) ?? 0 }] : []))
       .sort((a, b) => b.calls - a.calls),
+    sessions: rows(payload, "sessions")
+      .map((row) => ({ name: str(row.label) ?? str(row.key) ?? "unknown", tokens: num(rec(row.usage).totalTokens) ?? 0, cost: num(rec(row.usage).totalCost) ?? 0 }))
+      .filter((row) => row.cost > 0)
+      .sort((a, b) => b.cost - a.cost),
+    cost: num(rec(rec(payload).totals).totalCost) ?? 0,
   };
 }
 

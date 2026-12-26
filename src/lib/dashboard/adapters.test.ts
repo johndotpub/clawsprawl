@@ -116,7 +116,7 @@ describe("normalizers", () => {
     const everything = JSON.stringify(
       Object.entries({
         "agents.list": n.normalizeAgents, "sessions.list": n.normalizeSessions, "cron.status": n.normalizeScheduler, "channels.status": n.normalizeChannels, status: n.normalizeStatus,
-        "system-presence": n.normalizePresence, "usage.status": n.normalizeQuotas, "models.authStatus": n.normalizeModelAuth, "skills.status": n.normalizeSkills,
+        "system-presence": n.normalizePresence, "usage.status": n.normalizeQuotas, "models.authStatus": n.normalizeModelAuth, "skills.status": n.normalizeSkills, "cron.runs": n.normalizeJobRuns, "backup.status": n.normalizeBackups, "systems.history": n.normalizeSystemHistory,
       }).map(([method, normalize]) => normalize(fleet[method])),
     );
     for (const secret of ["private-", "/srv/openclaw", "10.9.8.", "@example.com"]) expect(everything).not.toContain(secret);
@@ -125,6 +125,31 @@ describe("normalizers", () => {
   it("ranks usage by model, agent and tool", () => {
     const out = n.normalizeBreakdown(fleet["sessions.usage"]);
     expect([out.models[0].name, out.agents[1].name, out.tools[0]]).toEqual(["claude-opus-5-6", "scout", { name: "exec", calls: 2140 }]);
+  });
+
+  it("reads job runs oldest first, and tells undelivered from failed", () => {
+    const entry = (at: number, status: string, completionStatus?: string) => ({ jobId: "j", runAtMs: at, status, completionStatus });
+    const runs = n.normalizeJobRuns({ entries: [entry(4, "skipped"), entry(3, "ok", "failed"), entry(2, "error", "failed"), entry(1, "ok", "succeeded"), { status: "ok" }] });
+    expect(runs.j.map((run) => run.outcome)).toEqual(["ok", "failed", "undelivered", "skipped"]);
+    expect(n.normalizeJobRuns({ entries: Array.from({ length: 50 }, (_, i) => entry(i, "ok")) }).j).toHaveLength(20);
+  });
+
+  it("thins history but keeps the newest sample", () => {
+    const { gateway, nodes } = n.normalizeSystemHistory({ gateway: Array.from({ length: 360 }, (_, i) => ({ atMs: i, loadAverage: [i, 0, 0] })), nodes: [{ nodeId: "a", samples: [{ atMs: 1 }] }] });
+    expect(gateway).toHaveLength(72);
+    expect(gateway.at(-1)).toMatchObject({ at: 359, load: 359 });
+    expect(nodes.a).toHaveLength(1);
+  });
+
+  it("keeps the last good backup when the latest failed, and lists schedules that never ran", () => {
+    const rows = n.normalizeBackups({
+      targets: [{ kind: "git", target: "/a/b/work", latest: { status: "failed", createdAt: 9, error: "disk full" }, latestOk: { status: "ok", createdAt: 5, bytes: 10 } }],
+      schedules: [{ target: "/a/b/work", enabled: true, everyMs: 60, nextRunAtMs: 100 }, { target: "C:\\x\\db", mode: "offsite", enabled: true, everyMs: 60 }, { target: "off", enabled: false, everyMs: 60 }],
+    });
+    expect(rows).toEqual([
+      { name: "work", kind: "git", lastOkAt: 5, bytes: 10, failed: true, error: "disk full", pushFailed: false, everyMs: 60, nextRunAt: 100 },
+      { name: "db", kind: "offsite", failed: false, pushFailed: false, everyMs: 60 },
+    ]);
   });
 
   it("trusts coreReady over the always-true ok", () => {

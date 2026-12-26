@@ -11,11 +11,13 @@ A read-only dashboard for [OpenClaw](https://github.com/openclaw/openclaw) agent
 
 ## What you get
 
-- 🚨 **Needs attention:** every known problem in one ranked list. Failing jobs, dead channels, expiring sign-ins, quotas, plugins, disk space.
-- 🤖 **Agents and sessions:** who is busy, on which model, and how full each context window is.
-- ⏰ **Scheduled jobs:** last result, error, duration and next run. Failures first.
-- 💸 **Usage:** 30 days of tokens and cost, by model, agent and tool, plus provider quotas.
-- 🖥️ **Infrastructure:** host vitals, nodes, clients and work queues.
+- 🚨 **Needs attention:** every known problem in one ranked list, each linked to its panel. Failing jobs, dead channels, expiring sign-ins, quotas, plugins, disk space.
+- 🔔 **Alerts:** the same problems, posted to Discord, n8n or any webhook.
+- 🤖 **Agents and sessions:** who is busy, waiting or failed and why, on which model, and how full each context window is.
+- ⏰ **Scheduled jobs:** last result, error, recent runs and next run. Failures first.
+- 💸 **Usage:** 30 days of tokens and cost, by model, agent, tool and most expensive session, plus provider quotas.
+- 🖥️ **Infrastructure:** host vitals with six-hour trends, nodes, backups, clients and work queues.
+- 📺 **Wall view:** open `/?wall` on a TV.
 - 📡 **Live activity** and the gateway's audit trail.
 - 🌍 **A public status page** that shows only what is safe to share. [See it](docs/screenshots/public-desktop.png).
 

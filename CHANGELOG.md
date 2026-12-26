@@ -29,6 +29,7 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - In `insecure` mode the operator's live stream was cut every 60 seconds.
 - Browsers were not told when the gateway connection dropped.
 - The container ignored `docker stop` until Docker killed it.
+- The container's health check depended on the gateway's data. It now checks only this process.
 - A gateway that accepted connections without answering held every request for 30 seconds, and visitors triggered a new connect each time while pairing was pending.
 - **After about 8 minutes without a gateway, the dashboard stopped retrying** until it was restarted. It now retries for as long as it takes, and says what is wrong meanwhile.
 - **The operator view could say "all clear" after losing contact.** Lost contact is now the first item under Needs attention, with the age of the data on screen.
@@ -59,8 +60,15 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 
 ### Added
 
-- **Needs attention:** failing and switched-off jobs, undelivered results, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
-- **Gateway:** CPU, memory, disk, event loop and load trend. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
+- **Needs attention:** failing and switched-off jobs, undelivered results, backups, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
+- **Alerts:** set `CLAWSPRAWL_ALERT_WEBHOOK_URL` to hear about problems in Discord, n8n or any webhook, when they start and when they end.
+- **`/healthz` and `/readyz`** for container and uptime checks.
+- **Recent runs** of every job, to tell a flaky one from a broken one.
+- **Backups:** last good backup, size and next run, with a warning when one fails, is overdue or was not copied off the host.
+- **Wall view:** `/?wall` shows status, problems, channels and agents in large type.
+- The browser tab shows trouble in its title and icon, and each problem links to its panel.
+- Sessions say why they failed and what they wait for. **Where tokens go** lists the most expensive ones.
+- **Gateway:** CPU, memory, disk, event loop, and six-hour trends. Nodes have a load trend too. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
 - Sessions show model and context use, running first. Jobs show duration, failure streak and next run. Usage has a 30-day chart with cost.
 - The live feed starts with recent events instead of empty.
 - Connection problems name their cause and the exact command that fixes them. A dashboard waiting for approval connects by itself once approved.

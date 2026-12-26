@@ -13,41 +13,44 @@ interface Props {
   privateViewEnabled: boolean;
   privateConfigured: boolean;
   insecureModeEnabled: boolean;
+  wall: boolean;
 }
 
-const { title, privateViewEnabled, privateConfigured, insecureModeEnabled } = Astro.props;
+const { title, privateViewEnabled, privateConfigured, insecureModeEnabled, wall } = Astro.props;
 const theme = activeTheme();
-const sections = visibleSections(privateViewEnabled);
+const sections = visibleSections(privateViewEnabled, wall);
 const kpis = [['agents', 'Agents'], ['channels', 'Channels'], ['jobs', 'Jobs'], ['updated', 'Updated']];
 ---
 
 <header class="site-header">
   <div class="header-row">
-    <p class="brand"><span class="text-terminal-accent">ClawSprawl</span> <span class="dim">/</span> {title}</p>
+    <a class="brand" href="/"><span class="text-terminal-accent">ClawSprawl</span> <span class="dim">/</span> {title}</a>
 
     <dl class="kpis" aria-label="Fleet summary">
       <div><dt class="sr-only">Fleet</dt><dd id="fleet-status"><span class="status-badge status-muted">waiting</span></dd></div>
       {kpis.map(([id, label]) => <div><dt>{label}</dt><dd id={`kpi-${id}`}>–</dd></div>)}
     </dl>
 
-    <div class="header-actions">
-      <ThemeSwitcher themes={BUILTIN_THEMES} activeId={theme.id} />
-      {insecureModeEnabled ? (
-        <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: anyone who can reach this page sees the operator view"><span aria-hidden="true">▲</span>no login</span>
-      ) : privateViewEnabled ? (
-        <button id="operator-lock" class="button" type="button">Lock</button>
-      ) : privateConfigured ? (
-        <details class="login">
-          <summary class="button">Operator login</summary>
-          <form id="operator-login">
-            <label for="operator-token">Operator token</label>
-            <input id="operator-token" type="password" autocomplete="off" class="input" />
-            <button class="button" type="submit">Unlock</button>
-            <p id="operator-feedback" class="text-terminal-error" role="alert"></p>
-          </form>
-        </details>
-      ) : null}
-    </div>
+    {!wall && (
+      <div class="header-actions">
+        <ThemeSwitcher themes={BUILTIN_THEMES} activeId={theme.id} />
+        {insecureModeEnabled ? (
+          <span class="status-badge status-warn" title="CLAWSPRAWL_MODE=insecure: anyone who can reach this page sees the operator view"><span aria-hidden="true">▲</span>no login</span>
+        ) : privateViewEnabled ? (
+          <button id="operator-lock" class="button" type="button">Lock</button>
+        ) : privateConfigured ? (
+          <details class="login">
+            <summary class="button">Operator login</summary>
+            <form id="operator-login">
+              <label for="operator-token">Operator token</label>
+              <input id="operator-token" type="password" autocomplete="off" class="input" />
+              <button class="button" type="submit">Unlock</button>
+              <p id="operator-feedback" class="text-terminal-error" role="alert"></p>
+            </form>
+          </details>
+        ) : null}
+      </div>
+    )}
   </div>
 
   <p id="fleet-announcement" class="sr-only" aria-live="polite">Waiting for gateway data.</p>

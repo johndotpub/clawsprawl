@@ -92,9 +92,9 @@ export function bars(name: string, points: Array<{ label: string; value: number;
 <figcaption aria-hidden="true"><span>${points[0]?.label}</span><span>${points.at(-1)?.label}</span></figcaption></figure>`;
 }
 
-/** Inline trend line, drawn in the current text color. */
-export function sparkline(name: string, values: number[]): Html {
-  const max = Math.max(...values, 1);
+/** Inline trend line from 0 to `top` (default: the highest value). */
+export function sparkline(name: string, values: number[], top?: number): Html {
+  const max = top ?? Math.max(...values, 1);
   const step = 100 / Math.max(1, values.length - 1);
   const points = values.map((value, i) => `${(i * step).toFixed(1)},${(22 - (value / max) * 20).toFixed(1)}`).join(" ");
   return html`<svg class="sparkline" viewBox="0 0 100 24" preserveAspectRatio="none" role="img" aria-label="${name}"><polyline points="${points}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;

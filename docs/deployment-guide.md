@@ -19,6 +19,8 @@ Put these in `.env` (read by `npm run dev` and `npm run start`) or in the enviro
 | `CLAWSPRAWL_MODE` | `public` | `public`, `token` or `insecure` |
 | `CLAWSPRAWL_PRIVATE_TOKEN` | | Operator password for `token` mode. Use `openssl rand -hex 32` |
 | `CLAWSPRAWL_SESSION_MAX_AGE_HOURS` | `24` | Operator session length, at most 24 |
+| `CLAWSPRAWL_ALERT_WEBHOOK_URL` | | Where to post problems. See [alerts](operations-runbook.md#alerts). Secret |
+| `CLAWSPRAWL_ALERT_LEVEL` | `error` | `error`, or `warn` to include warnings |
 | `HOST`, `PORT` | `localhost`, `4321` | Listen address |
 | `PUBLIC_MAINFRAME_PROFILE` | `sprawl-lab` | Title and description |
 | `PUBLIC_CLAWSPRAWL_THEME` | `sprawl` | `sprawl`, `cyberpunk`, `midnight`, `ember`, `mono` or `slate` |

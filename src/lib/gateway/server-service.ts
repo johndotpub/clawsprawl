@@ -9,6 +9,7 @@
  */
 import * as normalize from "../dashboard/adapters";
 import { describeEvent, type FeedEvent } from "../dashboard/events";
+import { startAlerts } from "../server/alerts";
 import { emptySnapshot, type DashboardSnapshot, type ScopeHint } from "../dashboard/snapshot";
 import { GatewayClient } from "./client";
 import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
@@ -40,6 +41,7 @@ export const FAST_READS: ReadRpc[] = [
   // The gateway returns 100 rows unless asked for more.
   { method: "sessions.list", field: "sessions", normalize: normalize.normalizeSessions, params: { limit: 500 } },
   { method: "cron.list", field: "cronJobs", normalize: normalize.normalizeCronJobs, params: { includeDisabled: true, limit: 200 } },
+  { method: "cron.runs", field: "jobRuns", normalize: normalize.normalizeJobRuns, params: { scope: "all", view: "summary", limit: 200 } },
   { method: "cron.status", field: "scheduler", normalize: normalize.normalizeScheduler },
   { method: "system.info", field: "system", normalize: normalize.normalizeSystem },
   { method: "diagnostics.lanes", field: "lanes", normalize: normalize.normalizeLanes },
@@ -49,9 +51,9 @@ export const FAST_READS: ReadRpc[] = [
 ];
 
 export const SLOW_READS: ReadRpc[] = [
-  { method: "systems.history", field: "systemHistory", normalize: normalize.normalizeSystemHistory },
+  { method: "systems.history", field: "systemHistory", normalize: normalize.normalizeSystemHistory, params: { windowMs: 6 * 60 * 60 * 1000 } },
   { method: "usage.cost", field: "usage", normalize: normalize.normalizeUsage, params: { agentScope: "all" } },
-  { method: "sessions.usage", field: "breakdown", normalize: normalize.normalizeBreakdown, params: { range: "30d", agentScope: "all" }, unlisted: true },
+  { method: "sessions.usage", field: "breakdown", normalize: normalize.normalizeBreakdown, params: { range: "30d", agentScope: "all", sort: "cost", sortDirection: "desc", limit: 10 }, unlisted: true },
   { method: "usage.status", field: "quotas", normalize: normalize.normalizeQuotas },
   { method: "models.list", field: "models", normalize: normalize.normalizeModels },
   { method: "models.authStatus", field: "modelAuth", normalize: normalize.normalizeModelAuth },
@@ -59,6 +61,7 @@ export const SLOW_READS: ReadRpc[] = [
   { method: "tools.catalog", field: "tools", normalize: normalize.normalizeTools },
   { method: "skills.status", field: "skills", normalize: normalize.normalizeSkills },
   { method: "doctor.memory.status", field: "memory", normalize: normalize.normalizeMemory },
+  { method: "backup.status", field: "backups", normalize: normalize.normalizeBackups },
 ];
 
 /** Keepalives and streaming output: no reason to re-read state. */
@@ -436,7 +439,10 @@ let instance: GatewayServerService | null = null;
  * moment for data; no request waits for a gateway that does not answer.
  */
 export async function initializeService(): Promise<GatewayServerService> {
-  instance ??= new GatewayServerService();
+  if (!instance) {
+    instance = new GatewayServerService();
+    startAlerts(instance);
+  }
   await Promise.race([instance.initialize(), new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.FIRST_REQUEST_WAIT_MS))]);
   return instance;
 }
