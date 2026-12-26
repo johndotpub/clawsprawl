@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startMockGateway, type MockGateway } from "../../../tests/support/mock-gateway.mjs";
-import { describeConnectError, FAST_READS, GatewayServerService, parseMaxProtocol, SERVICE_CONFIG } from "./server-service";
+import { describeConnectError, FAST_READS, GatewayServerService, initializeService, parseMaxProtocol, SERVICE_CONFIG } from "./server-service";
 
 let gateway: MockGateway | undefined;
 let service: GatewayServerService | undefined;
@@ -169,6 +169,28 @@ describe("GatewayServerService against a live socket", () => {
     const s = await connect({ connect: { code: "NOT_PAIRED", message: "pairing required", details: { code: "PAIRING_REQUIRED", requestId: "req-1" } } });
     expect(s.getSnapshot()).toMatchObject({ connectionState: "error", lastSuccessfulSnapshotAt: null });
     expect(s.getSnapshot().connectionError?.hint).toContain("openclaw devices approve req-1");
+  });
+
+  it("does not dial the gateway again for every request", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await connect({ connect: { code: "NOT_PAIRED", message: "pairing required", details: { code: "PAIRING_REQUIRED" } } });
+    await Promise.all(Array.from({ length: 50 }, () => s.initialize()));
+    expect(gateway!.calls.filter((call) => call.method === "connect")).toHaveLength(1);
+  });
+
+  it("answers requests while the gateway hangs", async () => {
+    gateway = await startMockGateway({ overrides: { connect: { hang: true } } });
+    vi.stubEnv("OPENCLAW_GATEWAY_WS_URL", gateway.url);
+    const startedAt = Date.now();
+    service = await initializeService();
+    expect(Date.now() - startedAt).toBeLessThan(SERVICE_CONFIG.FIRST_REQUEST_WAIT_MS + 500);
+    expect(service.getSnapshot().lastSuccessfulSnapshotAt).toBeNull();
+  });
+
+  it("survives a hello with a malformed method list", async () => {
+    gateway = undefined;
+    const s = await connect({ methods: "nope" });
+    expect(s.getSnapshot()).toMatchObject({ connectionState: "connected", availableMethods: [] });
   });
 
   it("hands out copies", async () => {

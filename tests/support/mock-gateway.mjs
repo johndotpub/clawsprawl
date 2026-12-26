@@ -45,10 +45,11 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
       calls.push({ method, params });
       const data = fleet();
       if (method === 'connect') {
+        if (overrides.connect?.hang) return;
         if (overrides.connect) return refuse(id, overrides.connect);
         reply(id, {
           type: 'hello-ok', protocol: 4, server: { version: VERSION, connId: 'mock' },
-          features: { methods: Object.keys(data).filter((key) => data[key] !== undefined), events: [] }, auth: { role: 'operator', scopes: ['operator.read'] },
+          features: { methods: overrides.methods ?? Object.keys(data).filter((key) => data[key] !== undefined), events: [] }, auth: { role: 'operator', scopes: ['operator.read'] },
           snapshot: { health: data.health, presence: [], uptimeMs: 1, stateVersion: { presence: 1, health: 1 } },
           policy: { maxPayload: 1e7, maxBufferedBytes: 1e7, tickIntervalMs: 30_000 },
         });

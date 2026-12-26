@@ -1,6 +1,8 @@
 /** Response helpers shared by the API routes. */
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
+/** Unread bytes after which a client is dropped. Browsers reconnect and catch up. */
+const MAX_BACKLOG_BYTES = 1024 * 1024;
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -19,14 +21,18 @@ export type SseSend = (event: string, data: unknown) => void;
  */
 export function sse(subscribe: (send: SseSend) => () => void, isAllowed: () => boolean = () => true): Response {
   let cleanup = (): void => {};
-  const stream = new ReadableStream({
+  const source: UnderlyingDefaultSource<Uint8Array> = {
     start(controller) {
       const encoder = new TextEncoder();
       const send: SseSend = (event, data) => {
         try {
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
         } catch {
-          /* The client went away; cancel() cleans up. */
+          return; // The client went away; cancel() cleans up.
+        }
+        if ((controller.desiredSize ?? 0) < 0) {
+          cleanup();
+          controller.close();
         }
       };
       const unsubscribe = subscribe(send);
@@ -44,7 +50,8 @@ export function sse(subscribe: (send: SseSend) => () => void, isAllowed: () => b
       };
     },
     cancel: () => cleanup(),
-  });
+  };
+  const stream = new ReadableStream(source, new ByteLengthQueuingStrategy({ highWaterMark: MAX_BACKLOG_BYTES }));
   return new Response(stream, {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
   });

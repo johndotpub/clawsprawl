@@ -42,7 +42,7 @@ const TOKEN_HISTORY_DAYS = 7;
 function summarizeAgents(snapshot: DashboardSnapshot): FleetAgent[] {
   return snapshot.agents.map(({ id, name, emoji }) => {
     const own = snapshot.sessions.filter((session) => session.agentId === id);
-    const lastActiveAt = Math.max(0, ...own.map((session) => session.updatedAt ?? 0));
+    const lastActiveAt = own.reduce((latest, session) => Math.max(latest, session.updatedAt ?? 0), 0);
     return {
       id,
       ...(name ? { name } : {}),

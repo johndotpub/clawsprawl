@@ -2,6 +2,12 @@ import { defineMiddleware } from 'astro:middleware';
 import { createPrivateAuthRequiredResponse, isPrivateRouteAllowed, requiresPrivateSession } from './lib/auth/access';
 import { randomUUID } from 'node:crypto';
 
+const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+const PAGE_CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+// Node ignores SIGTERM as a container's first process unless it is handled.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => process.exit(0));
+
 export const onRequest = defineMiddleware(async (context, next) => {
   if (requiresPrivateSession(context.url.pathname) && !isPrivateRouteAllowed(context.cookies)) {
     return createPrivateAuthRequiredResponse();
@@ -15,14 +21,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
   }
 
   response.headers.set('X-Request-ID', randomUUID());
-  response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  response.headers.set('Strict-Transport-Security', 'max-age=63072000');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()');
-
-  if (context.url.pathname.startsWith('/api/')) {
-    response.headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
-  }
+  response.headers.set('Content-Security-Policy', context.url.pathname.startsWith('/api/') ? API_CSP : PAGE_CSP);
 
   return response;
 });

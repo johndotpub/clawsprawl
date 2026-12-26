@@ -28,6 +28,8 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - One slow gateway call (up to 4.4 s) held back every panel, and every gateway event re-ran all 19 reads.
 - In `insecure` mode the operator's live stream was cut every 60 seconds.
 - Browsers were not told when the gateway connection dropped.
+- The container ignored `docker stop` until Docker killed it.
+- A gateway that accepted connections without answering held every request for 30 seconds, and visitors triggered a new connect each time while pairing was pending.
 - **After about 8 minutes without a gateway, the dashboard stopped retrying** until it was restarted. It now retries for as long as it takes, and says what is wrong meanwhile.
 - **The operator view could say "all clear" after losing contact.** Lost contact is now the first item under Needs attention, with the age of the data on screen.
 - Channels that run without a connection read as up, and channels switched off on purpose read as down.
@@ -43,6 +45,9 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server), `semver` 7.8.6, and patched `css-what`, `css-select` and `domutils`. Production and full-tree audits: **0 vulnerabilities**.
 - A refused connection to a configured gateway was retried against `127.0.0.1:18789`, sending the token to whatever listens there. The fallback now applies only to the built-in default.
 - Gateway text is escaped by one HTML template instead of by hand in each renderer.
+- A login request could hold up to 1 GB in memory. Request bodies are now limited to 16 KB.
+- A browser that stopped reading the live stream made the server buffer without limit. It is now dropped at 1 MB and reconnects.
+- Other sites can no longer show the dashboard in a frame. HSTS no longer covers subdomains or asks for preloading, which was not this app's decision to make.
 - The live feed no longer sends raw gateway events to the operator's browser. They could contain message text and file paths. It now gets named fields only.
 - Raw session, job, channel and usage rows are cut to an allowlist before they reach the operator's browser.
 

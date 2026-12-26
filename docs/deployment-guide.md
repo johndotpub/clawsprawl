@@ -33,7 +33,7 @@ Rarely needed:
 | `OPENCLAW_GATEWAY_MAX_PROTOCOL` | `4` | Highest protocol version to negotiate |
 | `CLAWSPRAWL_DEVICE_TOKEN` | | Device token, if you reuse one |
 | `CLAWSPRAWL_CLIENT_ID`, `CLAWSPRAWL_CLIENT_MODE` | `gateway-client`, `backend` | Leave unset. `openclaw-control-ui` is always refused |
-| `CLAWSPRAWL_TRUST_PROXY` | `0` | Set to `1` behind a proxy that overwrites `X-Forwarded-For` |
+| `CLAWSPRAWL_TRUST_PROXY` | `0` | Set to `1` behind a proxy that overwrites `X-Forwarded-For`. Without it, all visitors share one login lockout |
 | `PUBLIC_SITE_URL` | `http://localhost:4321` | Canonical URL. Build time |
 | `CORS_ALLOW_ORIGIN` | | Allows one other origin to read the API |
 

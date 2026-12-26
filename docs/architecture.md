@@ -37,7 +37,7 @@ A failed read keeps the last good data. If a whole fast refresh returns nothing,
 
 `/api/public/dashboard.json` is an allowlist: connection metadata plus `FleetSummary`, and nothing else is copied in.
 
-- **Published:** overall status, agent names with busy or idle, channels up or down, job counts and next run, a week of token totals, tool and skill counts.
+- **Published:** overall status, agent ids and names with session count, last activity and busy or idle, channels up or down, job counts and next run, a week of token totals, tool and skill counts.
 - **Never published:** models, versions, hosts, costs, session or job names, account ids, error text, raw events.
 
 A test builds the public payload from the sample fleet and fails if any private value appears in it.

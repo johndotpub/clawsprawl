@@ -29,6 +29,12 @@ test.describe('public view', () => {
     expect(errors).toEqual([]);
   });
 
+  test('cannot be framed, and refuses oversized logins', async ({ request }) => {
+    expect((await request.get(URLS.public)).headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+    const login = await request.post(`${URLS.token}/api/private/session`, { data: { token: 'x'.repeat(100_000) } });
+    expect(login.ok()).toBe(false);
+  });
+
   test('refuses operator endpoints', async ({ request }) => {
     for (const path of ['dashboard.json', 'events', 'health.json']) {
       expect((await request.get(`${URLS.public}/api/private/${path}`)).status(), path).toBe(401);

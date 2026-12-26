@@ -71,6 +71,8 @@ export const SERVICE_CONFIG = {
   EVENT_DEBOUNCE_MS: 1_000,
   /** Retry delay after a failed first connect without `retryAfterMs`. */
   INIT_RETRY_DELAY_MS: 5_000,
+  /** Longest a request waits for the first connect. */
+  FIRST_REQUEST_WAIT_MS: 1_500,
   /** Events kept for replay when an operator opens the page. */
   MAX_EVENTS: 200,
   DEFAULT_GATEWAY_URL: "ws://localhost:18789/ws",
@@ -146,7 +148,8 @@ export class GatewayServerService {
   private debounceTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private initialized = false;
-  private initializing: Promise<void> | null = null;
+  /** The first connect attempt, shared by every caller. */
+  private started?: Promise<void>;
 
   constructor() {
     const env = process.env;
@@ -207,13 +210,9 @@ export class GatewayServerService {
     });
   }
 
-  /** Connect and load the first snapshot. Concurrent calls share one attempt. */
-  async initialize(): Promise<void> {
-    if (this.initialized) return;
-    this.initializing ??= this.connect().finally(() => {
-      this.initializing = null;
-    });
-    await this.initializing;
+  /** Start once. Resolves after the first attempt; retries run in the background. */
+  initialize(): Promise<void> {
+    return (this.started ??= this.connect());
   }
 
   /** A copy of the cached snapshot. */
@@ -277,15 +276,16 @@ export class GatewayServerService {
 
   /**
    * The client only reconnects after a first success, so the service owns
-   * retries until then. Pairing retries too: once an admin approves the
-   * device the dashboard comes up by itself.
+   * retries until then. Soon if waiting may be all it takes (a restart, or
+   * an admin approving the device), otherwise at the refresh interval.
    */
   private scheduleRetry(err: unknown): void {
     const { retryable, retryAfterMs } = (err ?? {}) as { retryable?: unknown; retryAfterMs?: unknown };
-    if (retryable !== true && this.cache.connectionError?.code !== "PAIRING_REQUIRED") return;
+    const soon = retryable === true || this.cache.connectionError?.code === "PAIRING_REQUIRED";
+    const fallback = soon ? SERVICE_CONFIG.INIT_RETRY_DELAY_MS : SERVICE_CONFIG.REFRESH_INTERVAL_MS;
+    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : fallback;
     clearTimeout(this.retryTimer);
-    const delay = typeof retryAfterMs === "number" && retryAfterMs > 0 ? retryAfterMs : SERVICE_CONFIG.INIT_RETRY_DELAY_MS;
-    this.retryTimer = setTimeout(() => void this.initialize(), delay);
+    this.retryTimer = setTimeout(() => void this.connect(), delay);
     this.retryTimer.unref?.();
   }
 
@@ -298,7 +298,7 @@ export class GatewayServerService {
     const { cache } = this;
     cache.connectionError = null;
     cache.serverVersion = hello.server?.version ?? null;
-    cache.availableMethods = hello.features?.methods ?? [];
+    cache.availableMethods = Array.isArray(hello.features?.methods) ? hello.features.methods : [];
     cache.health = hello.snapshot?.health ? normalize.normalizeHealth(hello.snapshot.health) : null;
     cache.updateAvailable = hello.snapshot?.updateAvailable ?? null;
     cache.shutdown = null;
@@ -421,9 +421,12 @@ export class GatewayServerService {
 
 let instance: GatewayServerService | null = null;
 
-/** The process-wide service, connected on first use. */
+/**
+ * The process-wide service, started on first use. The first request waits a
+ * moment for data; no request waits for a gateway that does not answer.
+ */
 export async function initializeService(): Promise<GatewayServerService> {
   instance ??= new GatewayServerService();
-  await instance.initialize();
+  await Promise.race([instance.initialize(), new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.FIRST_REQUEST_WAIT_MS))]);
   return instance;
 }
