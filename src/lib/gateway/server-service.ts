@@ -388,9 +388,10 @@ export class GatewayServerService {
 
   /** Run one read into the cache. Resolves `false` when it produced no data. */
   private async read({ method, field, normalize: toRows, params, unlisted }: ReadRpc): Promise<boolean> {
+    const clear = () => Object.assign(this.cache, { [field]: emptySnapshot()[field] });
     if (!unlisted && !this.cache.availableMethods.includes(method)) {
       // Also after a reconnect: never keep rows from a gateway that had it.
-      Object.assign(this.cache, { [field]: emptySnapshot()[field] });
+      clear();
       return false;
     }
     try {
@@ -402,6 +403,7 @@ export class GatewayServerService {
       return true;
     } catch (err) {
       const { code, missingScopes } = err as { code?: string; missingScopes?: string[] };
+      if (code === "FORBIDDEN") clear();
       if (code === "FORBIDDEN" && missingScopes?.length) this.scopeHints.set(method, { method, missingScopes: [...missingScopes] });
       if (!this.failing.has(method)) console.warn(`[clawsprawl:server] ${method} failed:`, err instanceof Error ? err.message : err);
       this.failing.add(method);

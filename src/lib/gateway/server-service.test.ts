@@ -142,6 +142,17 @@ describe("GatewayServerService against a live socket", () => {
     expect(service!.getSnapshot()).toMatchObject({ stale: true, lastSuccessfulSnapshotAt: null });
   });
 
+  it("drops rows it is no longer allowed to read", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const overrides: Record<string, unknown> = {};
+    const s = await connect(overrides);
+    expect(s.getSnapshot().nodes).not.toEqual([]);
+    overrides["node.list"] = { refuse: { code: "FORBIDDEN", message: "missing scope", details: { code: "MISSING_SCOPE", requiredScopes: ["operator.read"] } } };
+    gateway!.emit({ event: "cron", payload: {} });
+    await eventually(() => expect(s.getSnapshot().scopeHints).toHaveLength(1));
+    expect(s.getSnapshot().nodes).toEqual([]);
+  });
+
   it("says why it cannot reconnect, and recovers once that is fixed", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const overrides: Record<string, unknown> = {};
