@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
+## [Unreleased]
+
+### Security
+
+- **Cleared the advisories that had re-broken the audit gate on `main`.** `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server) and `semver` 7.8.5 → 7.8.6 (GHSA-rfgr-cjwv-66j6, ReDoS), plus `css-what` 8, `css-select` 7 and `domutils` 4.1.2 for the parser and traversal denial-of-service advisories under `astro` → `svgo`. Production and full-tree audits are back to **0 vulnerabilities**.
+- `css-select`, `css-what`, `domutils` and `semver` are pinned through `overrides`. The first two are a major ahead of what `svgo` 4.1.0 requests, so drop them once `svgo` catches up.
+
+### Added
+
+- `npm run typecheck:native` type-checks the `.ts` sources with TypeScript 7.1.2 and is part of `qa:strict`. It is installed beside TypeScript 6 as `@typescript/native`, because `astro check` and `typescript-eslint` still need the TypeScript 6 API.
+
+### Changed: Dependencies
+
+- Production: `astro` 7.4.13 → 7.5.3, `@astrojs/node` 11.1.14 → 11.2.2, `@fontsource/jetbrains-mono` 5.3.0 → 5.3.1.
+- Dev: `@playwright/test` 1.65.1 → 1.66.1, `eslint` 10.16.0 → 10.17.0, `@typescript-eslint/*` 8.74.0 → 8.77.0, `@types/node` 26.6.11 → 26.6.12, `minimatch` 11.0.9 → 11.0.26, `cross-spawn` 7.0.6 → 7.1.2.
+- Container: `chainguard/node` base image digest `aaf2e52` → `0025951` (all four stages).
+- `tsconfig.json`: the `@/*` path is now relative (`./src/*`), which TypeScript 7 requires.
+
 ## [0.68.0 «Clean Sweep»] - 2026-11-29
 
 _A security, correctness and design release. Dependencies are current with 0 audit findings, about thirty audit-verified bugs are fixed (two of them security), the client is aligned with OpenClaw 2026.11.12, and the dashboard is redesigned around a public status page. The codebase is about 2,700 lines smaller._
