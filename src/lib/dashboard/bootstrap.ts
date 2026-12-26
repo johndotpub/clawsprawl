@@ -16,6 +16,8 @@ export const CONFIG = {
   REFRESH_INTERVAL_MS: 30_000,
   /** Re-render cadence, so relative times keep moving. */
   CLOCK_INTERVAL_MS: 10_000,
+  /** Least time between renders while events stream in. */
+  RENDER_INTERVAL_MS: 250,
   /** Older data than this is labelled stale. The server refreshes every 60 s. */
   STALE_AFTER_MS: 150_000,
   SSE_REOPEN_DELAY_MS: 5_000,
@@ -97,6 +99,17 @@ export function initDashboard(): void {
     markScrollable();
   };
 
+  /** Paint at once, then at most every RENDER_INTERVAL_MS however many events arrive. */
+  let renderTimer: ReturnType<typeof setTimeout> | undefined;
+  let renderedAt = 0;
+  const queueRender = (): void => {
+    renderTimer ??= setTimeout(() => {
+      renderTimer = undefined;
+      renderedAt = Date.now();
+      render(store.getSnapshot());
+    }, Math.max(0, renderedAt + CONFIG.RENDER_INTERVAL_MS - Date.now()));
+  };
+
   // --- Data ----------------------------------------------------------------
 
   let fetching = false;
@@ -162,7 +175,7 @@ export function initDashboard(): void {
   const tick = (): void => {
     const loadedAt = Date.parse(store.getSnapshot().lastSuccessfulSnapshotAt ?? "");
     if (Date.now() - loadedAt > CONFIG.STALE_AFTER_MS) store.setStale(true);
-    render(store.getSnapshot());
+    queueRender();
   };
 
   // --- Controls ------------------------------------------------------------
@@ -198,7 +211,7 @@ export function initDashboard(): void {
 
   for (const { node } of panels) setHtml(node, skeleton());
   void load().then(() => {
-    store.subscribe(render);
+    store.subscribe(queueRender);
     follow();
   });
   const timers = [setInterval(() => void load(), CONFIG.REFRESH_INTERVAL_MS), setInterval(tick, CONFIG.CLOCK_INTERVAL_MS)];

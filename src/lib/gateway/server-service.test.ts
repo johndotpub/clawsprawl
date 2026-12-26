@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startMockGateway, type MockGateway } from "../../../tests/support/mock-gateway.mjs";
 import { describeConnectError, FAST_READS, GatewayServerService, initializeService, parseMaxProtocol, SERVICE_CONFIG } from "./server-service";
 
@@ -15,6 +15,13 @@ async function connect(overrides: Record<string, unknown> = {}): Promise<Gateway
 }
 
 const eventually = (check: () => void, timeout = 6_000) => vi.waitFor(check, { timeout, interval: 25 });
+
+const setRefreshGap = (ms: number) => Object.assign(SERVICE_CONFIG, { EVENT_REFRESH_GAP_MS: ms });
+
+beforeEach(() => {
+  // The spacing has its own test; the others need not wait for it.
+  setRefreshGap(0);
+});
 
 afterEach(async () => {
   service?.destroy();
@@ -96,13 +103,15 @@ describe("GatewayServerService against a live socket", () => {
 
   it("refreshes on events, but not on streaming chatter", async () => {
     const s = await connect();
-    // The handshake's sample events and the slow tier settle first.
-    await new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.EVENT_DEBOUNCE_MS + 400));
     const updated = vi.fn();
     s.onSnapshotUpdated(updated);
+    // The handshake's sample events and the slow tier settle first.
+    const settle = () => new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.EVENT_DEBOUNCE_MS + 400));
+    await settle();
+    updated.mockClear();
     gateway!.emit({ event: "chat", payload: { deltaText: "h" } });
     gateway!.emit({ event: "tick" });
-    await new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.EVENT_DEBOUNCE_MS + 300));
+    await settle();
     expect(updated).not.toHaveBeenCalled();
     gateway!.emit({ event: "cron", payload: {} });
     gateway!.emit({ event: "cron", payload: {} });
@@ -110,7 +119,26 @@ describe("GatewayServerService against a live socket", () => {
     // The gateway sends this only when its health changed, e.g. a channel went down.
     gateway!.emit({ event: "health", payload: {} });
     await eventually(() => expect(updated).toHaveBeenCalledTimes(2));
-  });
+  }, 10_000);
+
+  it("spaces refreshes out while events keep coming, and skips them with no page open", async () => {
+    setRefreshGap(3_000);
+    const s = await connect();
+    const reads = () => gateway!.calls.filter((call) => call.method === "agents.list").length;
+    const stream = setInterval(() => gateway!.emit({ event: "cron", payload: {} }), 50);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(reads()).toBe(1);
+      const off = s.onSnapshotUpdated(() => {});
+      await eventually(() => expect(reads()).toBe(2));
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      expect(reads()).toBe(2);
+      await eventually(() => expect(reads()).toBe(3));
+      off();
+    } finally {
+      clearInterval(stream);
+    }
+  }, 15_000);
 
   it("explains a refused scope and survives a failing method", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -146,6 +174,7 @@ describe("GatewayServerService against a live socket", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const overrides: Record<string, unknown> = {};
     const s = await connect(overrides);
+    s.onSnapshotUpdated(() => {});
     expect(s.getSnapshot().nodes).not.toEqual([]);
     overrides["node.list"] = { refuse: { code: "FORBIDDEN", message: "missing scope", details: { code: "MISSING_SCOPE", requiredScopes: ["operator.read"] } } };
     gateway!.emit({ event: "cron", payload: {} });

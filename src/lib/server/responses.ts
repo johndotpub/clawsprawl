@@ -1,8 +1,14 @@
 /** Response helpers shared by the API routes. */
 
 const KEEPALIVE_INTERVAL_MS = 30_000;
-/** Unread bytes after which a client is dropped. Browsers reconnect and catch up. */
-const MAX_BACKLOG_BYTES = 1024 * 1024;
+/**
+ * A stream ends after this much data. Astro's Node adapter buffers whatever a
+ * client does not read and never says so, which makes this the only bound on
+ * a stalled one. Browsers reconnect at once and the server replays recent
+ * events, so a live page does not notice.
+ */
+export const MAX_STREAM_BYTES = 2 * 1024 * 1024;
+const RECONNECT_MS = 250;
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -21,16 +27,20 @@ export type SseSend = (event: string, data: unknown) => void;
  */
 export function sse(subscribe: (send: SseSend) => () => void, isAllowed: () => boolean = () => true): Response {
   let cleanup = (): void => {};
-  const source: UnderlyingDefaultSource<Uint8Array> = {
+  const stream = new ReadableStream({
     start(controller) {
       const encoder = new TextEncoder();
+      let sent = 0;
+      controller.enqueue(encoder.encode(`retry: ${RECONNECT_MS}\n\n`));
       const send: SseSend = (event, data) => {
+        const chunk = encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          controller.enqueue(chunk);
         } catch {
           return; // The client went away; cancel() cleans up.
         }
-        if ((controller.desiredSize ?? 0) < 0) {
+        sent += chunk.byteLength;
+        if (sent > MAX_STREAM_BYTES) {
           cleanup();
           controller.close();
         }
@@ -50,8 +60,7 @@ export function sse(subscribe: (send: SseSend) => () => void, isAllowed: () => b
       };
     },
     cancel: () => cleanup(),
-  };
-  const stream = new ReadableStream(source, new ByteLengthQueuingStrategy({ highWaterMark: MAX_BACKLOG_BYTES }));
+  });
   return new Response(stream, {
     headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" },
   });

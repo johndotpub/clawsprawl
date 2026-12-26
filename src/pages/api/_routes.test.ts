@@ -232,6 +232,7 @@ describe('api routes', () => {
     const publicResponse = await getPublicEvents({} as unknown as APIContext);
     expect(publicResponse.status).toBe(200);
     const publicReader = publicResponse.body?.getReader();
+    await publicReader?.read(); // The reconnect delay.
     const publicChunk = await publicReader?.read();
     const publicText = publicChunk?.value ? new TextDecoder().decode(publicChunk.value) : '';
     expect(publicText).toContain('event: snapshot-updated');
@@ -249,6 +250,7 @@ describe('api routes', () => {
     const privateResponse = await getPrivateEvents({ cookies } as unknown as APIContext);
     expect(privateResponse.status).toBe(200);
     const privateReader = privateResponse.body?.getReader();
+    await privateReader?.read(); // The reconnect delay.
     const privateChunk = await privateReader?.read();
     const privateText = privateChunk?.value ? new TextDecoder().decode(privateChunk.value) : '';
     expect(privateText).toContain('event: gateway-event');

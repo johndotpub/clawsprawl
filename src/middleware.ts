@@ -27,5 +27,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()');
   response.headers.set('Content-Security-Policy', context.url.pathname.startsWith('/api/') ? API_CSP : PAGE_CSP);
 
-  return response;
+  // Repetitive JSON and HTML shrink about tenfold. Event streams must not be buffered.
+  const compressible = /json|html/.test(response.headers.get('Content-Type') ?? '');
+  if (!response.body || !compressible || !/\bgzip\b/.test(context.request.headers.get('Accept-Encoding') ?? '')) return response;
+  response.headers.set('Content-Encoding', 'gzip');
+  response.headers.append('Vary', 'Accept-Encoding');
+  response.headers.delete('Content-Length');
+  return new Response(response.body.pipeThrough(new CompressionStream('gzip')), { status: response.status, headers: response.headers });
 });

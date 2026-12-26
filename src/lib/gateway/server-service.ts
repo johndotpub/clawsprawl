@@ -71,6 +71,8 @@ export const SERVICE_CONFIG = {
   EVENT_DEBOUNCE_MS: 1_000,
   /** Retry delay after a failed first connect without `retryAfterMs`. */
   INIT_RETRY_DELAY_MS: 5_000,
+  /** Least time between refreshes while events keep coming. */
+  EVENT_REFRESH_GAP_MS: 5_000,
   /** Longest a request waits for the first connect. */
   FIRST_REQUEST_WAIT_MS: 1_500,
   /** Events kept for replay when an operator opens the page. */
@@ -145,6 +147,7 @@ export class GatewayServerService {
   /** Starts at the clock, so numbers keep rising across a server restart. */
   private eventSeq = Date.now();
   private refreshTimer?: ReturnType<typeof setInterval>;
+  private lastEventRefreshAt = 0;
   private debounceTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private initialized = false;
@@ -234,6 +237,8 @@ export class GatewayServerService {
   /** Subscribe to snapshot changes. Returns an unsubscribe function. */
   onSnapshotUpdated(listener: SnapshotUpdatedListener): () => void {
     this.snapshotListeners.add(listener);
+    // The first page to open catches up on what events changed meanwhile.
+    if (this.initialized && this.snapshotListeners.size === 1) this.scheduleRefresh();
     return () => this.snapshotListeners.delete(listener);
   }
 
@@ -347,10 +352,13 @@ export class GatewayServerService {
   // --- Refresh ------------------------------------------------------------
 
   private scheduleRefresh(): void {
+    // With no page open, the interval keeps the snapshot fresh enough.
+    if (this.snapshotListeners.size === 0) return;
     this.debounceTimer ??= setTimeout(() => {
       this.debounceTimer = undefined;
+      this.lastEventRefreshAt = Date.now();
       void this.refresh(FAST_READS);
-    }, SERVICE_CONFIG.EVENT_DEBOUNCE_MS);
+    }, Math.max(SERVICE_CONFIG.EVENT_DEBOUNCE_MS, this.lastEventRefreshAt + SERVICE_CONFIG.EVENT_REFRESH_GAP_MS - Date.now()));
   }
 
   private refreshAll(): void {

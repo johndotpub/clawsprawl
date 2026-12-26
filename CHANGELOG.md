@@ -25,7 +25,7 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - **Token usage** covered one agent. It now covers all of them.
 - **Scheduled jobs** hid disabled jobs, and showed `n/a` for interval and one-time schedules.
 - **Memory** reported a failure when embeddings had simply not been checked. **Channels** that do not report a connection state read as disconnected, and unconfigured channels counted as outages.
-- One slow gateway call (up to 4.4 s) held back every panel, and every gateway event re-ran all 19 reads.
+- One slow gateway call (up to 4.4 s) held back every panel.
 - In `insecure` mode the operator's live stream was cut every 60 seconds.
 - Browsers were not told when the gateway connection dropped.
 - The container ignored `docker stop` until Docker killed it.
@@ -40,13 +40,19 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - **Themes:** in Ember, ok, warning and error were three shades of orange; in Mono, warnings looked inactive; in Cyberpunk, ok was pink, close to the error color. Green, amber and red now mean the same in all six themes, and each theme has its own accent color.
 - A saved theme could flash the default colors while the page loaded. It now applies before the first paint, and in other open tabs.
 
+### Performance
+
+- Under a steady stream of events, the page redraws at most 4 times a second instead of once per event. At 300 events a second that cut main thread use from 98% to 4%.
+- The gateway is asked far less: every event used to re-run all 19 reads. Events now re-run only the fast ones, at most every 5 seconds while they keep coming, and not at all with no page open.
+- HTML and JSON are compressed. With 200 sessions, a snapshot went from 115 KB to 10 KB.
+
 ### Security
 
 - `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server), `semver` 7.8.6, and patched `css-what`, `css-select` and `domutils`. Production and full-tree audits: **0 vulnerabilities**.
 - A refused connection to a configured gateway was retried against `127.0.0.1:18789`, sending the token to whatever listens there. The fallback now applies only to the built-in default.
 - Gateway text is escaped by one HTML template instead of by hand in each renderer.
 - A login request could hold up to 1 GB in memory. Request bodies are now limited to 16 KB.
-- A browser that stopped reading the live stream made the server buffer without limit. It is now dropped at 1 MB and reconnects.
+- A browser that stopped reading the live stream made the server buffer without limit. Streams now end after 2 MB, and working browsers reconnect at once.
 - Other sites can no longer show the dashboard in a frame. HSTS no longer covers subdomains or asks for preloading, which was not this app's decision to make.
 - The live feed no longer sends raw gateway events to the operator's browser. They could contain message text and file paths. It now gets named fields only.
 - Raw session, job, channel and usage rows are cut to an allowlist before they reach the operator's browser.
