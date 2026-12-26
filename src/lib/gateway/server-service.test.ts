@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startMockGateway, type MockGateway } from "../../../tests/support/mock-gateway.mjs";
-import { describeConnectError, GatewayServerService, parseMaxProtocol, SERVICE_CONFIG } from "./server-service";
+import { describeConnectError, FAST_READS, GatewayServerService, parseMaxProtocol, SERVICE_CONFIG } from "./server-service";
 
 let gateway: MockGateway | undefined;
 let service: GatewayServerService | undefined;
@@ -42,6 +42,7 @@ describe("GatewayServerService against a live socket", () => {
 
   it("buffers, numbers and forwards events, and isolates listener failures", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
+    const startedAt = Date.now();
     const s = await connect();
     const seen: string[] = [];
     s.onEvent(() => { throw new Error("boom"); });
@@ -50,7 +51,19 @@ describe("GatewayServerService against a live socket", () => {
     await eventually(() => expect(seen).toContain("cron"));
     off();
     const buffered = s.recentEvents();
-    expect(buffered.at(-1)).toMatchObject({ event: "cron", seq: buffered.length });
+    expect(buffered.at(-1)?.event).toBe("cron");
+    // Browsers drop numbers they have seen, so a restarted server must not start low.
+    const numbers = buffered.map((event) => event.seq!);
+    expect(numbers[0]).toBeGreaterThan(startedAt);
+    expect(numbers).toEqual(numbers.map((_, index) => numbers[0]! + index));
+  });
+
+  it("stays stale when only the slow inventories answer", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refuse = { refuse: { code: "UNAVAILABLE", message: "busy" } };
+    const s = await connect(Object.fromEntries(FAST_READS.map(({ method }) => [method, refuse])));
+    await eventually(() => expect(s.getSnapshot().models).toHaveLength(4));
+    expect(s.getSnapshot()).toMatchObject({ connectionState: "connected", stale: true, lastSuccessfulSnapshotAt: null });
   });
 
   it("applies restart, update and activity events immediately", async () => {

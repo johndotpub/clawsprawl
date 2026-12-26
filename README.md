@@ -26,6 +26,7 @@ It never changes anything on the gateway: it asks for `operator.read` and nothin
 No gateway needed. This runs the operator view on sample data:
 
 ```sh
+git clone https://github.com/johndotpub/clawsprawl.git && cd clawsprawl
 npm install
 npm run demo
 ```

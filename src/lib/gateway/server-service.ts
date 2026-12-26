@@ -138,7 +138,8 @@ export class GatewayServerService {
   /** Tiers with a refresh running, and whether another was requested meanwhile. */
   private readonly inFlight = new Map<ReadRpc[], { again: boolean }>();
   private events: EventFrame[] = [];
-  private eventSeq = 0;
+  /** Starts at the clock, so numbers keep rising across a server restart. */
+  private eventSeq = Date.now();
   private refreshTimer?: ReturnType<typeof setInterval>;
   private debounceTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
@@ -359,15 +360,12 @@ export class GatewayServerService {
     this.inFlight.set(tier, run);
     try {
       const outcomes = await Promise.all(tier.map((rpc) => this.read(rpc)));
-      const now = new Date().toISOString();
-      this.cache.lastUpdatedAt = now;
-      // Failed reads count as "no data": a connected gateway that answers
-      // nothing must read as stale, not fresh.
-      if (outcomes.some(Boolean)) {
-        this.cache.lastSuccessfulSnapshotAt = now;
-        this.cache.stale = false;
-      } else if (tier === FAST_READS) {
-        this.cache.stale = true;
+      // Only the live panels decide freshness, not the slow inventories. A
+      // connected gateway that answers nothing must read as stale.
+      if (tier === FAST_READS) {
+        this.cache.lastUpdatedAt = new Date().toISOString();
+        this.cache.stale = !outcomes.some(Boolean);
+        if (!this.cache.stale) this.cache.lastSuccessfulSnapshotAt = this.cache.lastUpdatedAt;
       }
       this.cache.scopeHints = [...this.scopeHints.values()];
       emit(this.snapshotListeners);

@@ -121,7 +121,8 @@ export function initDashboard(): void {
     source.addEventListener("gateway-event", (message) => {
       try {
         const event = JSON.parse((message as MessageEvent<string>).data);
-        // The server replays its buffer on every (re)connect.
+        // The server replays its buffer on every (re)connect. Its numbers
+        // only rise, even across a restart.
         if (event.seq <= lastSeq) return;
         lastSeq = event.seq;
         store.pushEvent({ type: "event", ...event });
@@ -134,11 +135,7 @@ export function initDashboard(): void {
       // (a proxy 502 during a restart) closes the stream for good.
       if (source?.readyState !== EventSource.CLOSED) return;
       clearTimeout(reopenTimer);
-      reopenTimer = setTimeout(() => {
-        // The restarted server numbers its events from 1 again.
-        lastSeq = 0;
-        follow();
-      }, CONFIG.SSE_REOPEN_DELAY_MS);
+      reopenTimer = setTimeout(follow, CONFIG.SSE_REOPEN_DELAY_MS);
     };
   }
 
