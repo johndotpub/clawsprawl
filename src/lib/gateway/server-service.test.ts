@@ -33,6 +33,17 @@ describe("GatewayServerService against a live socket", () => {
     expect(s.getSnapshot().scopeHints).toEqual([]);
   });
 
+  it("asks the gateway for everything the panels need", async () => {
+    const s = await connect();
+    await eventually(() => expect(s.getSnapshot().usage).not.toBeNull());
+    const params = (method: string) => gateway!.calls.find((call) => call.method === method)?.params;
+    expect(params("connect")).toMatchObject({ client: { id: "gateway-client", mode: "backend" }, scopes: ["operator.read"], caps: expect.arrayContaining(["session-scoped-events"]) });
+    expect(params("usage.cost")).toMatchObject({ agentScope: "all" });
+    expect(params("sessions.usage")).toMatchObject({ agentScope: "all" });
+    expect(params("sessions.list")).toMatchObject({ limit: 500 });
+    expect(params("cron.list")).toMatchObject({ includeDisabled: true });
+  });
+
   it("does not let a slow inventory hold up the first snapshot", async () => {
     const s = await connect({ "doctor.memory.status": { hang: true } });
     expect(s.getSnapshot().agents).toHaveLength(4);
@@ -130,6 +141,18 @@ describe("GatewayServerService against a live socket", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(service!.getSnapshot()).toMatchObject({ stale: true, lastSuccessfulSnapshotAt: null });
   });
+
+  it("says why it cannot reconnect, and recovers once that is fixed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const overrides: Record<string, unknown> = {};
+    const s = await connect(overrides);
+    overrides.connect = { code: "NOT_PAIRED", message: "pairing required", details: { code: "PAIRING_REQUIRED", requestId: "req-2" } };
+    gateway!.drop();
+    await eventually(() => expect(s.getSnapshot().connectionError?.hint).toContain("openclaw devices approve req-2"));
+    overrides.connect = undefined;
+    await eventually(() => expect(s.getSnapshot()).toMatchObject({ connectionState: "connected", connectionError: null, stale: false }));
+    expect(warn.mock.calls.filter(([line]) => String(line).includes("connect failed"))).toHaveLength(1);
+  }, 15_000);
 
   it("drops rows the gateway can no longer serve after a reconnect", async () => {
     const overrides: Record<string, unknown> = {};

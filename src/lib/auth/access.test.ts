@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AstroCookies } from 'astro';
 import {
   checkAuthRateLimit,
+  clearAuthFailures,
   clearPrivateSessionsForTest,
   clearPrivateViewSession,
   getAccessConfig,
@@ -124,6 +125,23 @@ describe('access helpers', () => {
     }
     expect(checkAuthRateLimit('1.2.3.4')).toBe(false);
     expect(checkAuthRateLimit('5.6.7.8')).toBe(true);
+  });
+
+  it('forgives earlier failures after a login, and after the lockout', () => {
+    vi.useFakeTimers();
+    const fail = (times: number) => { for (let i = 0; i < times; i++) recordAuthFailure('9.9.9.9'); };
+    fail(9);
+    clearAuthFailures('9.9.9.9');
+    fail(9);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    fail(1);
+    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    fail(1);
+    expect(checkAuthRateLimit('9.9.9.9')).toBe(true);
+    vi.useRealTimers();
   });
 
   it('enforces session store cap', () => {

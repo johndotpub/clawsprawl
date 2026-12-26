@@ -802,15 +802,37 @@ describe("gateway client", () => {
 
   // --- Coverage gap: reconnect failure with exponential backoff (lines 330-331) ---
 
-  it("increases reconnect delay exponentially on repeated failures", async () => {
+  it("keeps retrying for as long as the gateway is away", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onReconnectError = vi.fn();
+    const client = new GatewayClient({ url: TEST_URL, reconnect: true, minReconnectDelayMs: 10, maxReconnectDelayMs: 100, onReconnectError });
+    const connected = client.connect();
+    MockWebSocket.instances[0]?.completeHandshake();
+    await connected;
+    MockWebSocket.instances[0]?.triggerClose();
+    for (let attempt = 1; attempt <= 60; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(110);
+      expect(MockWebSocket.instances.length).toBe(attempt + 1);
+      MockWebSocket.instances[attempt]?.onerror?.();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(onReconnectError).toHaveBeenCalledTimes(60);
+    await vi.advanceTimersByTimeAsync(110);
+    MockWebSocket.instances[61]?.completeHandshake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.connectionState).toBe("connected");
+  });
+
+  it("reports a reconnect that times out", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const onReconnectError = vi.fn();
     const client = new GatewayClient({
       url: "ws://localhost:18789/ws",
       reconnect: true,
       connectTimeoutMs: 50,
       minReconnectDelayMs: 100,
       maxReconnectDelayMs: 1000,
+      onReconnectError,
     });
 
     // Connect successfully first
@@ -830,24 +852,19 @@ describe("gateway client", () => {
     MockWebSocket.instances[1]?.triggerOpen();
     await vi.advanceTimersByTimeAsync(60); // timeout fires
 
-    // The reconnect failed — console.warn should have been called
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("reconnect failed:"),
-      expect.any(Error),
-    );
-
-    warnSpy.mockRestore();
+    expect(onReconnectError).toHaveBeenCalledWith(expect.any(Error));
   });
 
   it("handles a retryable pre-handshake failure on the reconnect path", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onReconnectError = vi.fn();
     const client = new GatewayClient({
       url: TEST_URL,
       reconnect: true,
       connectTimeoutMs: 5000,
       minReconnectDelayMs: 100,
       maxReconnectDelayMs: 500,
+      onReconnectError,
     });
 
     const connectPromise = client.connect();
@@ -862,10 +879,7 @@ describe("gateway client", () => {
     MockWebSocket.instances[1]?.onerror?.();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("reconnect failed:"),
-      expect.objectContaining({ retryable: true, code: "GATEWAY_UNAVAILABLE" }),
-    );
+    expect(onReconnectError).toHaveBeenCalledWith(expect.objectContaining({ retryable: true, code: "GATEWAY_UNAVAILABLE" }));
   });
 
   // --- Coverage gap: invalid state transition guard (line 338) ---

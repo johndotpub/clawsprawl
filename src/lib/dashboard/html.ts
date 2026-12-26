@@ -47,7 +47,7 @@ export function skeleton(): Html {
 /** Definition list of short facts. Entries without a value are dropped. */
 export function facts(entries: Array<readonly [string, Child]>): Html {
   return html`<dl class="facts">${entries
-    .filter(([, value]) => value !== undefined && value !== null && value !== "")
+    .filter(([, value]) => value !== undefined && value !== null && value !== false && value !== "")
     .map(([name, value]) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`)}</dl>`;
 }
 

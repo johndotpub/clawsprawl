@@ -57,8 +57,12 @@ describe("events", () => {
   });
 
   it("describes payloads by their scalar fields", () => {
-    expect(describeEvent({ type: "event", event: "x", payload: { ts: 1, a: "b", nested: {}, long: "y".repeat(80), ok: true } })).toBe(`a b · long ${"y".repeat(60)}… · ok true`);
-    expect(describeEvent({ type: "event", event: "x" })).toBe("");
+    expect(describeEvent({ tool: "exec", nested: {}, jobId: "y".repeat(80), durationMs: 5 })).toBe(`tool exec · jobId ${"y".repeat(60)}… · durationMs 5`);
+    expect(describeEvent(undefined)).toBe("");
+  });
+
+  it("never shows message text, prompts or paths", () => {
+    expect(describeEvent({ text: "hi", message: "hi", prompt: "hi", deltaText: "hi", path: "/x", dbPath: "/x", error: "hi", command: "ls" })).toBe("");
   });
 });
 
@@ -85,7 +89,7 @@ describe("panels", () => {
     const poison = (value: unknown): unknown =>
       typeof value === "string" ? evil : Array.isArray(value) ? value.map(poison) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, poison(v)])) : value;
     const clean = sampleState();
-    const state = { ...clean, ...(poison(clean) as object), lastSuccessfulSnapshotAt: clean.lastSuccessfulSnapshotAt, summary: { ...(poison(clean.summary) as object), status: "ok" }, memory: clean.memory, events: [{ type: "event", event: evil, payload: { a: evil } }] } as typeof clean;
+    const state = { ...clean, ...(poison(clean) as object), lastSuccessfulSnapshotAt: clean.lastSuccessfulSnapshotAt, summary: { ...(poison(clean.summary) as object), status: "ok" }, memory: clean.memory, events: [{ event: evil, detail: evil, seq: 1, receivedAt: 1 }] } as typeof clean;
     for (const panel of PANELS) expect(panel.render(state, true).toString(), panel.id).not.toContain("<script");
   });
 });
@@ -106,7 +110,7 @@ describe("header", () => {
     const state = sampleState();
     expect(r.fleetStatus(state)).toEqual(["warn", "degraded"]);
     expect(r.kpis(state)).toEqual({ agents: "2/4 busy", channels: "2/3 up", jobs: "4/5 healthy", updated: "just now" });
-    expect(r.announce(state)).toBe("Fleet degraded. Agents 2/4 busy. Channels 2/3 up. Jobs 4/5 healthy.");
+    expect(r.announce(state)).toBe("Fleet degraded. Channels 2/3 up. Jobs 4/5 healthy.");
   });
 
   it("says stale once the browser loses the data, but keeps offline", () => {
@@ -146,22 +150,29 @@ describe("operator panels", () => {
     expect(text(r.usage({ ...state, usage: { days: [], cost: 0 } }, true))).toBe("No usage recorded.");
   });
 
+  it("never say all clear without fresh data", () => {
+    const clear = { ...initialState(), lastSuccessfulSnapshotAt: new Date().toISOString() };
+    expect(text(r.attention({ ...clear, connectionState: "connected" }))).toContain("all clear");
+    expect(text(r.attention({ ...clear, connectionState: "connected", stale: true }))).not.toContain("all clear");
+    expect(text(r.attention({ ...clear, connectionState: "error" }))).not.toContain("all clear");
+  });
+
   it("show queue states", () => {
     const lanes = [
       { lane: "a", active: 0, queued: 0, draining: true }, { lane: "b", active: 0, queued: 2, draining: false }, { lane: "c", active: 0, queued: 1, draining: false, blockedBy: "a" }, { lane: "d", active: 0, queued: 0, draining: false },
     ];
     const out = text(r.queues({ ...state, lanes }));
-    for (const word of ["draining", "waiting", "blocked by a", "idle"]) expect(out).toContain(word);
+    for (const word of ["draining", "waiting", "full", "idle"]) expect(out).toContain(word);
   });
 
   it("list every account of a multi-account channel", () => {
-    const accounts = { discord: [{ id: "one", connected: true, reconnectAttempts: 0 }, { id: "two", connected: false, reconnectAttempts: 2 }] };
+    const accounts = { discord: [{ id: "one", up: true, reconnectAttempts: 0 }, { id: "two", up: false, reconnectAttempts: 2 }] };
     const out = text(r.channels({ ...state, channels: { accounts, issues: [] } }, true));
     expect(out).toMatch(/one.*up.*two.*down retry 2/);
   });
 
   it("filter the activity feed", () => {
-    const events = [{ type: "event" as const, event: "tick" }, { type: "event" as const, event: "cron", payload: { name: "x" } }];
+    const events = [{ event: "tick", detail: "", seq: 1, receivedAt: 1 }, { event: "cron", detail: "name x", seq: 2, receivedAt: 1 }];
     expect(text(r.feed({ ...state, events }, true, new Set(["jobs"] as const)))).toMatch(/cron name x$/);
     expect(text(r.feed({ ...state, events }, true, new Set()))).toBe("No events match these filters.");
   });

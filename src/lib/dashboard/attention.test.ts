@@ -47,11 +47,39 @@ describe("buildAttention", () => {
     [{ system: { ...SYSTEM, memoryTotal: 100, memoryFree: 3 } }, "warn Host: Memory is 97% used"],
     [{ memory: { agentId: "a", provider: "p", embedding: "failed" } }, "warn Memory: Embedding provider is failing"],
     [{ nodes: [{ ...NODE, pendingApproval: true, updateRequired: true }] }, "warn Node: edge is waiting for approval"],
-    [{ lanes: [{ lane: "cron", active: 0, queued: 1, draining: false, blockedBy: "main" }] }, "warn Queue: cron is blocked by main"],
+    [{ lanes: [{ lane: "cron", active: 0, queued: 1, draining: false, blockedBy: "main" }] }, "warn Queue: cron is full"],
     [{ updateAvailable: { currentVersion: "1", latestVersion: "2", channel: "stable" } }, "warn Update: OpenClaw 2 is available"],
-    [{ reconnectCount: 2 }, "warn Connection: Reconnecting to the gateway (attempt 2)"],
+    [{ lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionState: "reconnecting" }, "error Connection: Contact lost, reconnecting"],
+    [{ lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionState: "connected" }, "error Connection: No fresh data"],
+    [{ cronJobs: [{ ...JOB, lastStatus: "failed" }] }, "error Job: nightly failed"],
+    [{ cronJobs: [{ ...JOB, lastStatus: "timeout" }] }, "error Job: nightly failed"],
   ])("reports %j", (overrides, expected) => {
     expect(quiet(overrides)).toEqual([expected]);
+  });
+
+  it("says how old the data is when contact is lost", () => {
+    const lost = { ...sampleSnapshot(), lastSuccessfulSnapshotAt: "1970-01-01T00:00:00Z", connectionError: { code: "X", hint: "Do this." } };
+    expect(buildAttention(lost, 120_000)[0]?.detail).toBe("Do this. Showing data from 2m ago.");
+  });
+
+  it("does not call a busy queue a problem", () => {
+    expect(quiet({ lanes: [{ lane: "main", active: 1, queued: 0, max: 1, draining: false, blockedBy: "lane" }] })).toEqual([]);
+  });
+
+  it.each([
+    [79.9, null], [80, "warn"], [99.9, "warn"], [100, "error"],
+  ])("rates a quota at %s%% as %s", (usedPercent, tone) => {
+    expect(buildAttention({ ...emptySnapshot(), quotas: [{ provider: "X", windows: [{ label: "5h", usedPercent }] }] })[0]?.tone ?? null).toBe(tone);
+  });
+
+  it.each([
+    [11, null], [10, "warn"], [4, "warn"], [3, "error"],
+  ])("rates %s%% free disk as %s", (diskFree, tone) => {
+    expect(buildAttention({ ...emptySnapshot(), system: { ...SYSTEM, diskTotal: 100, diskFree } })[0]?.tone ?? null).toBe(tone);
+  });
+
+  it.each([[6, null], [5, "warn"]])("rates %s%% free memory as %s", (memoryFree, tone) => {
+    expect(buildAttention({ ...emptySnapshot(), system: { ...SYSTEM, memoryTotal: 100, memoryFree } })[0]?.tone ?? null).toBe(tone);
   });
 
   it("ignores disabled jobs", () => {

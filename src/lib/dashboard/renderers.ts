@@ -4,7 +4,7 @@
  */
 import { usedPercent } from "./adapters";
 import { buildAttention, DISK_WARN_PERCENT, isFailing, MEMORY_WARN_PERCENT, QUOTA_WARN_PERCENT } from "./attention";
-import { describeEvent, eventGroup, type EventGroup } from "./events";
+import { eventGroup, type EventGroup } from "./events";
 import { formatAge, formatBytes, formatCount, formatDuration, plural } from "./format";
 import { badge, bars, empty, facts, html, meter, share, sparkline, table, type Html, type Tone } from "./html";
 import type { UsageShare } from "./snapshot";
@@ -56,8 +56,9 @@ export function kpis(state: DashboardState): Record<"agents" | "channels" | "job
 /** One line for the screen-reader live region. */
 export function announce(state: DashboardState): string {
   if (!state.summary || isWaiting(state)) return WAITING;
-  const { agents, channels, jobs } = kpis(state);
-  return `Fleet ${fleetStatus(state)[1]}. Agents ${agents}. Channels ${channels}. Jobs ${jobs}.`;
+  // Not the busy count: it changes all the time and would never stop talking.
+  const { channels, jobs } = kpis(state);
+  return `Fleet ${fleetStatus(state)[1]}. Channels ${channels}. Jobs ${jobs}.`;
 }
 
 // --- Overview --------------------------------------------------------------
@@ -76,19 +77,21 @@ export function attention(state: DashboardState): Html {
 export function gateway(state: DashboardState, isPrivate: boolean): Html {
   const { summary } = state;
   if (!summary) return empty(WAITING);
+  const capabilities = isWaiting(state) ? undefined : `${plural(summary.toolCount, "tool")}, ${plural(summary.skillCount, "skill")}`;
+  // Operators read status and age in the header; here they get the machine.
+  if (isPrivate) {
+    return html`${state.system && host(state)}${facts([
+      ["OpenClaw", state.status?.version ?? state.serverVersion],
+      ["Connection", state.connectionState],
+      ["Health check", state.health?.durationMs === undefined ? undefined : `${state.health.durationMs}ms`],
+      ["Reconnects", state.reconnectCount || undefined],
+    ])}`;
+  }
   const [tone, word] = fleetStatus(state);
   return facts([
     ["Status", badge(tone, word)],
     ["Data", kpis(state).updated === "–" ? "never loaded" : `updated ${kpis(state).updated}`],
-    ["Capabilities", !isWaiting(state) && `${plural(summary.toolCount, "tool")}, ${plural(summary.skillCount, "skill")}`],
-    ...(isPrivate
-      ? ([
-          ["OpenClaw", state.status?.version ?? state.serverVersion],
-          ["Connection", state.connectionState],
-          ["Health check", state.health?.durationMs !== undefined && `${state.health.durationMs}ms`],
-          ["Reconnects", state.reconnectCount || undefined],
-        ] as const)
-      : []),
+    ["Capabilities", capabilities],
   ]);
 }
 
@@ -109,7 +112,7 @@ export function channels(state: DashboardState, isPrivate: boolean): Html {
       if (accounts.length === 0) return [[html`<span class="strong">${channel.label}</span>`, status(channel.up), probeCell, "", ""]];
       return accounts.map((account) => [
         html`<span class="strong">${channel.label}</span>${(account.bot ?? probe?.bot) && html` <span class="dim">@${account.bot ?? probe?.bot}</span>`}${accounts.length > 1 && html` <span class="dim">${account.id}</span>`}`,
-        html`${status(channel.up && account.connected !== false)}${account.reconnectAttempts > 0 && html` <span class="dim">retry ${account.reconnectAttempts}</span>`}`,
+        html`${status(channel.up && account.up)}${account.reconnectAttempts > 0 && html` <span class="dim">retry ${account.reconnectAttempts}</span>`}`,
         probeCell,
         age(account.lastInboundAt, "–"),
         age(account.lastOutboundAt, "–"),
@@ -350,8 +353,8 @@ export function queues(state: DashboardState): Html {
     "Work queues, busiest first",
     [{ label: "Queue" }, { label: "State" }, { label: "Active", hint: "num" }, { label: "Queued", hint: "num" }],
     ordered.map((lane) => {
-      const state_: readonly [Tone, string] = lane.blockedBy
-        ? ["warn", `blocked by ${lane.blockedBy}`]
+      const state_: readonly [Tone, string] = lane.blockedBy && lane.queued > 0
+        ? ["warn", "full"]
         : lane.draining
           ? ["warn", "draining"]
           : lane.active > 0
@@ -387,8 +390,8 @@ export function feed(state: DashboardState, _isPrivate = true, groups?: Readonly
   const shown = state.events.filter((event) => !groups || groups.has(eventGroup(event.event)));
   if (shown.length === 0) return empty(state.events.length ? "No events match these filters." : "No events yet.");
   return html`<ul class="rows feed">${shown.slice(0, FEED_LIMIT).map((event) => {
-    const at = new Date(event.receivedAt ?? Date.now());
-    return html`<li><time datetime="${at.toISOString()}">${at.toLocaleTimeString()}</time> <span class="strong">${event.event}</span> <span class="dim">${describeEvent(event)}</span></li>`;
+    const at = new Date(event.receivedAt);
+    return html`<li><time datetime="${at.toISOString()}">${at.toLocaleTimeString()}</time> <span class="strong">${event.event}</span> <span class="dim">${event.detail}</span></li>`;
   })}</ul>`;
 }
 

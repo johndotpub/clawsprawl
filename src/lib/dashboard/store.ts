@@ -1,5 +1,6 @@
 /** Browser-side state: the latest server snapshot plus the live event feed. */
-import type { ConnectionState, EventFrame } from "../gateway/types";
+import type { ConnectionState } from "../gateway/types";
+import type { FeedEvent } from "./events";
 import { emptySnapshot, type DashboardSnapshot } from "./snapshot";
 import type { FleetSummary } from "./summary";
 
@@ -7,7 +8,7 @@ export interface DashboardState extends DashboardSnapshot {
   /** Aggregate fleet view (both views; the only gateway data public gets). */
   summary: FleetSummary | null;
   /** Newest first. Operator view only. */
-  events: EventFrame[];
+  events: FeedEvent[];
 }
 
 /** Public and private snapshots are both partial views of the state. */
@@ -56,10 +57,9 @@ export class DashboardStore {
     if (this.state.stale !== stale) this.update({ stale });
   }
 
-  /** Add an event to the front of the feed, stamped with its receive time. */
-  pushEvent(event: EventFrame): void {
-    const stamped = { ...event, receivedAt: event.receivedAt ?? Date.now() };
-    this.update({ events: [stamped, ...this.state.events].slice(0, this.maxEvents) });
+  /** Add an event to the front of the feed. */
+  pushEvent(event: FeedEvent): void {
+    this.update({ events: [event, ...this.state.events].slice(0, this.maxEvents) });
   }
 
   private update(patch: Partial<DashboardState>): void {

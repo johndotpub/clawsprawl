@@ -25,10 +25,10 @@ describe("DashboardStore", () => {
 
   it("keeps the newest events first, up to the limit", () => {
     const store = new DashboardStore(2);
-    for (const event of ["a", "b", "c"]) store.pushEvent({ type: "event", event });
+    for (const event of ["a", "b", "c"]) store.pushEvent({ event, detail: "", seq: 1, receivedAt: 1 });
     expect(store.getSnapshot().events.map((e) => e.event)).toEqual(["c", "b"]);
     expect(store.getSnapshot().events[0].receivedAt).toBeTypeOf("number");
-    store.pushEvent({ type: "event", event: "d", receivedAt: 5 });
+    store.pushEvent({ event: "d", detail: "", seq: 2, receivedAt: 5 });
     expect(store.getSnapshot().events[0].receivedAt).toBe(5);
   });
 

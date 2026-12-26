@@ -68,7 +68,7 @@ export interface ModelRow {
 export interface ChannelAccountRow {
   id: string;
   /** `undefined` when the channel does not report a connection state. */
-  connected?: boolean;
+  up: boolean;
   bot?: string;
   lastInboundAt?: number;
   lastOutboundAt?: number;

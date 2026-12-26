@@ -26,6 +26,8 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
     response.end('ok');
   });
   const sockets = new WebSocketServer({ server });
+  /** Every request received, so tests can check what was asked for. */
+  const calls = [];
   const broadcast = (frame) => {
     for (const client of sockets.clients) {
       // The real gateway sends session events to subscribers only.
@@ -39,7 +41,8 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
     const refuse = (id, error) => socket.send(JSON.stringify({ type: 'res', id, ok: false, error }));
     socket.send(JSON.stringify({ type: 'event', event: 'connect.challenge', payload: { nonce: 'nonce', ts: Date.now() } }));
     socket.on('message', (raw) => {
-      const { id, method } = JSON.parse(raw);
+      const { id, method, params } = JSON.parse(raw);
+      calls.push({ method, params });
       const data = fleet();
       if (method === 'connect') {
         if (overrides.connect) return refuse(id, overrides.connect);
@@ -70,6 +73,7 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
       const url = `127.0.0.1:${server.address().port}`;
       resolve({
         url: `ws://${url}/ws`,
+        calls,
         emit: broadcast,
         drop: () => sockets.clients.forEach((client) => client.terminate()),
         close: () => {

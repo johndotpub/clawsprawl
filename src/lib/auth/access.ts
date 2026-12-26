@@ -66,7 +66,10 @@ export function checkAuthRateLimit(ip: string): boolean {
 
 export function recordAuthFailure(ip: string): void {
   const now = Date.now();
-  const record = authFailures.get(ip) ?? { count: 0, lockedUntil: 0, lastSeenAt: now };
+  const previous = authFailures.get(ip);
+  // A lockout that has run out clears the slate.
+  const expired = previous && previous.lockedUntil > 0 && now >= previous.lockedUntil;
+  const record = !previous || expired ? { count: 0, lockedUntil: 0, lastSeenAt: now } : previous;
   record.count++;
   record.lastSeenAt = now;
   if (record.count >= AUTH_RATE_LIMIT_MAX_ATTEMPTS) {
@@ -76,6 +79,11 @@ export function recordAuthFailure(ip: string): void {
   if (authFailures.size > AUTH_FAILURES_MAX_ENTRIES) {
     pruneStaleAuthFailures(now);
   }
+}
+
+/** A successful login forgives earlier typos. */
+export function clearAuthFailures(ip: string): void {
+  authFailures.delete(ip);
 }
 
 function pruneStaleAuthFailures(now = Date.now()): void {

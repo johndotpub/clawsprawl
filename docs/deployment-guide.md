@@ -76,7 +76,7 @@ services:
     tmpfs: [/tmp]
 ```
 
-If the gateway runs in a container too, use `network_mode: "service:<gateway>"` instead and publish port 4321 from the gateway's service.
+If the gateway runs in a container too, use `network_mode: "service:<gateway>"` instead, set `HOST: 0.0.0.0`, and publish port 4321 from the gateway's service.
 
 ## Remote gateways
 

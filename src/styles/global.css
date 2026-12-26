@@ -261,6 +261,19 @@ footer a {
   .panel-lg {
     grid-column: 1 / -1;
   }
+
+  /* Operator overview: one tall Gateway beside two stacked panels. */
+  [data-private="true"] #overview .panel-grid {
+    grid-template-rows: auto 1fr;
+  }
+
+  [data-private="true"] [data-panel="gateway"] {
+    grid-row: span 2;
+  }
+
+  [data-private="true"] #panel-gateway {
+    max-height: none;
+  }
 }
 
 .panel {
@@ -411,8 +424,14 @@ h4 {
 .data-table td {
   padding: 8px 12px 8px 0;
   border-top: 1px solid var(--color-terminal-border);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   vertical-align: top;
+}
+
+/* Names may be long ids: break those anywhere, but keep a readable width. */
+.data-table td:first-child {
+  min-width: 14ch;
+  overflow-wrap: anywhere;
 }
 
 .data-table .num {
@@ -619,6 +638,31 @@ h4 {
 
 .skeleton + .skeleton {
   width: 60%;
+}
+
+/* On phones the page itself scrolls: no charts hidden in a nested scroller. */
+@media (max-width: 1023px) {
+  #panel-usage,
+  #panel-breakdown {
+    max-height: none;
+  }
+}
+
+/* High contrast mode drops backgrounds, which is all these are made of. */
+@media (forced-colors: active) {
+  .meter-track {
+    border: 1px solid CanvasText;
+  }
+
+  .meter-track > div,
+  .bar > div {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .section-nav a:not([aria-current]) {
+    border-bottom-color: Canvas;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

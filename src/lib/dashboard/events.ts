@@ -1,6 +1,4 @@
 /** Activity feed: how gateway events are grouped, filtered and described. */
-import type { EventFrame } from "../gateway/types";
-
 /**
  * Feed filter groups, first match wins. Prefixes rather than exact names, so
  * new events in a known family land in the right group.
@@ -29,14 +27,26 @@ export function eventGroup(name: string): EventGroup {
   return GROUPS.find((group) => group.match.test(name))?.id ?? "other";
 }
 
+/** One feed row: what the browser gets instead of the gateway's raw payload. */
+export interface FeedEvent {
+  event: string;
+  detail: string;
+  seq: number;
+  receivedAt: number;
+}
+
+/**
+ * Payload fields worth a glance: identifiers, states and measurements. An
+ * allowlist, because payloads also carry message text, prompts and paths.
+ */
+const SHOWN = /^(action|agent|channel|exitCode|key|kind|model|name|phase|provider|reason|state|status|tool|type|version)$|(Id|Key|Ms|Count|Name|Percent|Tokens|Version)$/;
 const MAX_FIELDS = 5;
 const MAX_VALUE_LENGTH = 60;
 
-/** The payload's own scalar fields as `key value` pairs, or "" when it has none. */
-export function describeEvent(event: EventFrame): string {
-  const payload = typeof event.payload === "object" && event.payload !== null ? event.payload : {};
-  return Object.entries(payload)
-    .filter(([key, value]) => key !== "ts" && value !== "" && ["string", "number", "boolean"].includes(typeof value))
+/** The payload's allowlisted scalar fields as `key value` pairs, or "". */
+export function describeEvent(payload: unknown): string {
+  return Object.entries(typeof payload === "object" && payload !== null ? payload : {})
+    .filter(([key, value]) => SHOWN.test(key) && value !== "" && ["string", "number", "boolean"].includes(typeof value))
     .slice(0, MAX_FIELDS)
     .map(([key, value]) => {
       const text = String(value).replace(/\s+/g, " ");

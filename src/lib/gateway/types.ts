@@ -199,6 +199,8 @@ export interface HelloOk {
 
 /** Configuration options for {@link GatewayClient}. */
 export interface GatewayClientOptions {
+  /** Called with the reason each time an automatic reconnect fails. */
+  onReconnectError?: (error: unknown) => void;
   /** WebSocket URL for the gateway (e.g. ws://localhost:18789/ws). */
   url: string;
   /** Fallback WebSocket URL if primary fails. */
@@ -246,9 +248,7 @@ export interface GatewayClientOptions {
    * Client capabilities advertised in the `connect` handshake (`connect.params.caps`).
    * Advertise only capabilities the dashboard implements — capability-gated agent
    * tools are omitted by the gateway unless the originating client advertises every
-   * requirement. The server service advertises `['agent-kind']` by default (typed
-   * `agents.list` roster: system vs agent rows); `buildConnectParams` omits `caps`
-   * entirely when this is unset. See OpenClaw gateway `connect.params.caps` registry.
+   * requirement. `buildConnectParams` omits `caps` when this is unset. See OpenClaw gateway `connect.params.caps` registry.
    */
   caps?: string[];
   /**

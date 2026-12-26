@@ -8,6 +8,7 @@
  * @module server-service
  */
 import * as normalize from "../dashboard/adapters";
+import { describeEvent, type FeedEvent } from "../dashboard/events";
 import { emptySnapshot, type DashboardSnapshot, type ScopeHint } from "../dashboard/snapshot";
 import { GatewayClient } from "./client";
 import { CLIENT_VERSION, MIN_PROTOCOL_VERSION } from "./protocol";
@@ -36,7 +37,8 @@ export const FAST_READS: ReadRpc[] = [
   { method: "health", field: "health", normalize: normalize.normalizeHealth },
   { method: "channels.status", field: "channels", normalize: normalize.normalizeChannels },
   { method: "agents.list", field: "agents", normalize: normalize.normalizeAgents },
-  { method: "sessions.list", field: "sessions", normalize: normalize.normalizeSessions },
+  // The gateway returns 100 rows unless asked for more.
+  { method: "sessions.list", field: "sessions", normalize: normalize.normalizeSessions, params: { limit: 500 } },
   { method: "cron.list", field: "cronJobs", normalize: normalize.normalizeCronJobs, params: { includeDisabled: true, limit: 200 } },
   { method: "cron.status", field: "scheduler", normalize: normalize.normalizeScheduler },
   { method: "system.info", field: "system", normalize: normalize.normalizeSystem },
@@ -112,7 +114,7 @@ export function describeConnectError(err: unknown): { code: string; hint: string
   return { code, hint: hints[code] ?? message };
 }
 
-export type ServerEventListener = (event: EventFrame) => void;
+export type ServerEventListener = (event: FeedEvent) => void;
 export type SnapshotUpdatedListener = () => void;
 
 /** Call every listener; one that throws must not stop the others. */
@@ -137,7 +139,7 @@ export class GatewayServerService {
   private readonly failing = new Set<string>();
   /** Tiers with a refresh running, and whether another was requested meanwhile. */
   private readonly inFlight = new Map<ReadRpc[], { again: boolean }>();
-  private events: EventFrame[] = [];
+  private events: FeedEvent[] = [];
   /** Starts at the clock, so numbers keep rising across a server restart. */
   private eventSeq = Date.now();
   private refreshTimer?: ReturnType<typeof setInterval>;
@@ -163,6 +165,7 @@ export class GatewayServerService {
       role: "operator",
       scopes: parseList(env.OPENCLAW_GATEWAY_SCOPES),
       reconnect: true,
+      onReconnectError: (err) => this.reportConnectError(err),
       origin: env.OPENCLAW_GATEWAY_HTTP_URL ?? SERVICE_CONFIG.DEFAULT_GATEWAY_HTTP_URL,
       deviceId: env.CLAWSPRAWL_DEVICE_ID,
       devicePublicKey: readPem(env.CLAWSPRAWL_DEVICE_PUBLIC_KEY),
@@ -197,7 +200,7 @@ export class GatewayServerService {
     this.client.onEvent((event) => {
       this.applyEvent(event);
       this.eventSeq += 1;
-      const stamped = { ...event, seq: this.eventSeq, receivedAt: Date.now() };
+      const stamped = { event: event.event, detail: describeEvent(event.payload), seq: this.eventSeq, receivedAt: Date.now() };
       this.events = [...this.events, stamped].slice(-SERVICE_CONFIG.MAX_EVENTS);
       emit(this.eventListeners, stamped);
       if (!NO_REFRESH.test(event.event)) this.scheduleRefresh();
@@ -219,7 +222,7 @@ export class GatewayServerService {
   }
 
   /** Buffered events, oldest first. */
-  recentEvents(): readonly EventFrame[] {
+  recentEvents(): readonly FeedEvent[] {
     return this.events;
   }
 
@@ -259,12 +262,17 @@ export class GatewayServerService {
       await this.refresh(FAST_READS);
     } catch (err) {
       this.cache.connectionState = "error";
-      this.cache.connectionError = describeConnectError(err);
-      const { code, hint } = this.cache.connectionError;
-      console.warn(`[clawsprawl:server] gateway connect failed: ${code}. ${hint}`);
-      emit(this.snapshotListeners);
+      this.reportConnectError(err);
       this.scheduleRetry(err);
     }
+  }
+
+  /** Show operators why connecting failed. Logged once per cause, not per retry. */
+  private reportConnectError(err: unknown): void {
+    const { code, hint } = describeConnectError(err);
+    if (hint !== this.cache.connectionError?.hint) console.warn(`[clawsprawl:server] gateway connect failed: ${code}. ${hint}`);
+    this.cache.connectionError = { code, hint };
+    emit(this.snapshotListeners);
   }
 
   /**

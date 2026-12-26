@@ -23,7 +23,7 @@ It never changes anything on the gateway: it asks for `operator.read` and nothin
 
 ## Try it
 
-No gateway needed. This runs the operator view on sample data:
+No gateway needed, only Node.js 26.15.1 or later. This runs the operator view on sample data:
 
 ```sh
 git clone https://github.com/johndotpub/clawsprawl.git && cd clawsprawl
@@ -38,10 +38,11 @@ ClawSprawl runs next to the gateway and connects over loopback as a paired devic
 ```sh
 cp .env.example .env
 npm run setup:device          # prints the CLAWSPRAWL_DEVICE_* lines for .env
-npm run dev                   # http://localhost:4321
 ```
 
-Add `OPENCLAW_GATEWAY_TOKEN` and the printed device lines to `.env`. The first connect asks the gateway for approval, which you grant once on the gateway host:
+In `.env`, add `OPENCLAW_GATEWAY_TOKEN` and the printed device lines, and set `CLAWSPRAWL_MODE=token` with a `CLAWSPRAWL_PRIVATE_TOKEN` to see the operator view. Then run `npm run dev` and open http://localhost:4321.
+
+The first connect asks the gateway for approval, which you grant once on the gateway host:
 
 ```sh
 openclaw devices list

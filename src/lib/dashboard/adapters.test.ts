@@ -48,10 +48,30 @@ describe("normalizers", () => {
     expect(channels.map((c) => [c.id, c.up])).toEqual([["discord", true], ["telegram", true], ["email", false]]);
   });
 
-  it("leaves a channel account's connection unknown when not reported", () => {
+  it.each([
+    [{ running: true }, true],
+    [{ running: true, connected: true, healthState: "healthy" }, true],
+    [{ running: true, connected: false }, false],
+    [{ running: true, connected: false, healthState: "reconnect-grace" }, true],
+    [{ running: true, connected: true, healthState: "stuck" }, false],
+    [{ running: false }, false],
+  ])("reads a channel %j as up: %s", (channel, up) => {
+    expect(n.normalizeHealth({ ok: true, channels: { x: channel } }).channels[0]?.up).toBe(up);
+  });
+
+  it("does not report a channel or account that was switched off", () => {
+    expect(n.normalizeHealth({ ok: true, channels: { x: { enabled: false, running: false } } }).channels).toEqual([]);
+    expect(n.normalizeChannels({ channelAccounts: { x: [{ accountId: "a", enabled: false }] } }).accounts.x).toEqual([]);
+  });
+
+  it("reads a channel account as up unless it says otherwise", () => {
     const { accounts } = n.normalizeChannels(fleet["channels.status"]);
-    expect(accounts.telegram[0]).not.toHaveProperty("connected");
-    expect(accounts.email[0]).toMatchObject({ connected: false, reconnectAttempts: 4 });
+    expect(accounts.telegram[0]).toMatchObject({ up: true });
+    expect(accounts.email[0]).toMatchObject({ up: false, reconnectAttempts: 4 });
+  });
+
+  it("names degraded secrets by their owner", () => {
+    expect(n.normalizeStatus({ degradedSecretOwners: [{ ownerKind: "plugin", ownerId: "vault" }] }).degradedSecrets).toEqual(["vault"]);
   });
 
   it("does not call an unchecked embedding provider failed", () => {

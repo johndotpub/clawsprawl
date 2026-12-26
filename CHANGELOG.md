@@ -28,6 +28,13 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - One slow gateway call (up to 4.4 s) held back every panel, and every gateway event re-ran all 19 reads.
 - In `insecure` mode the operator's live stream was cut every 60 seconds.
 - Browsers were not told when the gateway connection dropped.
+- **After about 8 minutes without a gateway, the dashboard stopped retrying** until it was restarted. It now retries for as long as it takes, and says what is wrong meanwhile.
+- **The operator view could say "all clear" after losing contact.** Lost contact is now the first item under Needs attention, with the age of the data on screen.
+- Channels that run without a connection read as up, and channels switched off on purpose read as down.
+- Sessions stopped at 100, the gateway's default page size. The limit is now 500.
+- After a login lockout, a single typo locked the address again. Failures are now forgotten after a login or once the lockout ends.
+- Updates no longer clear selected text or move the live feed while you read it.
+- **Accessibility:** charts are visible in high contrast mode, only panels that scroll are tab stops, the current section is announced, and screen readers no longer hear every busy agent.
 - **Themes:** in Ember, ok, warning and error were three shades of orange; in Mono, warnings looked inactive; in Cyberpunk, ok was pink, close to the error color. Green, amber and red now mean the same in all six themes, and each theme has its own accent color.
 - A saved theme could flash the default colors while the page loaded. It now applies before the first paint, and in other open tabs.
 
@@ -36,12 +43,13 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server), `semver` 7.8.6, and patched `css-what`, `css-select` and `domutils`. Production and full-tree audits: **0 vulnerabilities**.
 - A refused connection to a configured gateway was retried against `127.0.0.1:18789`, sending the token to whatever listens there. The fallback now applies only to the built-in default.
 - Gateway text is escaped by one HTML template instead of by hand in each renderer.
+- The live feed no longer sends raw gateway events to the operator's browser. They could contain message text and file paths. It now gets named fields only.
 - Raw session, job, channel and usage rows are cut to an allowlist before they reach the operator's browser.
 
 ### Added
 
 - **Needs attention:** failing and switched-off jobs, undelivered results, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
-- **Host:** CPU, memory, disk, event loop and load trend. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
+- **Gateway:** CPU, memory, disk, event loop and load trend. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
 - Sessions show model and context use, running first. Jobs show duration, failure streak and next run. Usage has a 30-day chart with cost.
 - The live feed starts with recent events instead of empty.
 - Connection problems name their cause and the exact command that fixes them. A dashboard waiting for approval connects by itself once approved.
@@ -54,12 +62,12 @@ _Every gateway read was checked against a live OpenClaw 2026.12.21. Several pane
 - The public view is a single-screen status page. The operator view uses tables, and marks the current section in its navigation. The header no longer covers small screens.
 - Event filters: 11 groups behind one control instead of 20 checkboxes, with keepalive traffic hidden at first.
 - `npm run setup:device` prints lines you can paste into `.env`.
-- Dependencies: `astro` 7.5.3, `@astrojs/node` 11.2.2, `eslint` 10.17.0, `@typescript-eslint/*` 8.77.0, `@playwright/test` 1.66.1, and a current `chainguard/node` image. `overrides` went from 16 entries to the 3 that still do something: `css-select`, `css-what` and `domutils`, until `svgo` catches up.
+- Dependencies: `astro` 7.5.3, `@astrojs/node` 11.2.2, `eslint` 10.17.0, `@typescript-eslint/*` 8.77.0, `@playwright/test` 1.66.1, and a current `chainguard/node` image. `overrides` went from 17 entries to the 3 that still do something: `css-select`, `css-what` and `domutils`, until `svgo` catches up.
 
 ### Removed
 
 - The Skill Proposals panel (OpenClaw retired its method) and the memory "dreaming" rows (no longer reported).
-- 2,800 lines of finished plans and research notes. The docs are now four guides, checked against the code by a test.
+- 2,800 lines of finished plans and research notes. The docs are now the README and three guides, checked against the code by a test.
 
 ### Testing
 

@@ -41,7 +41,6 @@ export const PANELS: Panel[] = [
   { id: "attention", title: "Needs attention", section: "overview", size: "md", render: render.attention },
   { id: "gateway", title: "Gateway", section: "overview", size: "sm", render: render.gateway, public: { size: "sm" } },
   { id: "channels", title: "Channels", section: "overview", size: "md", render: render.channels, public: { size: "md" } },
-  { id: "host", title: "Host", section: "overview", size: "sm", render: render.host, requires: "system.info" },
   { id: "agents", title: "Agents", section: "agents", size: "sm", render: render.agents, public: { size: "lg" } },
   { id: "sessions", title: "Sessions", section: "agents", size: "md", render: render.sessions },
   { id: "jobs", title: "Scheduled jobs", section: "automation", size: "lg", render: render.jobs, public: { size: "sm" } },

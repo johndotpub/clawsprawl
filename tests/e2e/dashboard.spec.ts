@@ -48,7 +48,7 @@ test.describe('operator view', () => {
     const errors = watchErrors(page);
     await page.goto(URLS.insecure);
     const expected: Record<string, string> = {
-      attention: 'mail-digest failed 3 times in a row', gateway: '2026.12.21', channels: '@sprawl-bot', host: 'Ubuntu 26.04 LTS', agents: 'Molt', sessions: '62% of 200k',
+      attention: 'mail-digest failed 3 times in a row', gateway: 'Ubuntu 26.04 LTS', channels: '@sprawl-bot', agents: 'Molt', sessions: '62% of 200k',
       jobs: 'every 30m', usage: '$59.01', breakdown: 'claude-opus-5-6', quotas: 'OpenAI', models: 'Llama 4', tools: 'web_search', skills: 'NOTION_API_KEY', nodes: 'atlas', clients: 'workstation',
       queues: 'working', memory: 'ready', feed: 'session.tool', audit: 'tool.action.finished',
     };
@@ -105,6 +105,40 @@ test.describe('operator login', () => {
     await page.getByRole('button', { name: 'Lock' }).click();
     await expect(page.getByText('Operators also see')).toBeVisible();
     await expect(panel(page, 'sessions')).toHaveCount(0);
+  });
+});
+
+test.describe('while the operator is reading', () => {
+  test('losing contact is the first problem on the list', async ({ page, context }) => {
+    await page.clock.install();
+    await page.goto(URLS.insecure);
+    await expect(panel(page, 'attention')).toContainText('Email is down');
+    await context.setOffline(true);
+    await page.clock.runFor(31_000);
+    await expect(panel(page, 'attention').locator('li').first()).toContainText('Contact lost');
+    await expect(page.locator('#fleet-status')).toContainText('stale');
+  });
+
+  test('updates leave selected text and the open feed alone', async ({ page }) => {
+    await page.clock.install();
+    await page.goto(URLS.insecure);
+    const agents = panel(page, 'agents');
+    await expect(agents).toContainText('active 1m ago');
+    await agents.locator('li').first().selectText();
+    await page.clock.runFor(130_000);
+    expect(await page.evaluate(() => String(getSelection()))).toContain('Molt');
+    await expect(agents).toContainText('active 1m ago');
+    await page.evaluate(() => getSelection()?.removeAllRanges());
+    await page.clock.runFor(10_000);
+    await expect(agents).toContainText('active 3m ago');
+  });
+
+  test('only panels that scroll are tab stops, and the current section is marked', async ({ page }) => {
+    await page.goto(URLS.insecure);
+    await expect(panel(page, 'memory')).toContainText('ready');
+    const wrong = await page.locator('.panel-body').evaluateAll((nodes) => nodes.filter((node) => node.hasAttribute('tabindex') !== node.scrollHeight > node.clientHeight + 1).map((node) => node.id));
+    expect(wrong).toEqual([]);
+    await expect(page.locator('.section-nav a[aria-current="true"]')).toHaveText('Overview');
   });
 });
 

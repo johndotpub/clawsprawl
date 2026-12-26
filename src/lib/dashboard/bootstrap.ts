@@ -42,11 +42,30 @@ export function initDashboard(): void {
 
   // --- Render --------------------------------------------------------------
 
+  /** Leave a panel alone while text in it is selected, or the feed is being read. */
+  const inUse = (node: HTMLElement): boolean => {
+    const selection = window.getSelection();
+    const selecting = selection && !selection.isCollapsed && node.contains(selection.anchorNode);
+    return Boolean(selecting) || (node.id === "panel-feed" && node.scrollTop > 0);
+  };
+
+  /** Only panels that scroll are tab stops and landmarks. */
+  const markScrollable = (): void => {
+    const scrolls = panels.map(({ node }) => node.scrollHeight > node.clientHeight + 1);
+    panels.forEach(({ node, panel }, i) => {
+      if (node.hasAttribute("tabindex") === scrolls[i]) return;
+      for (const [name, value] of [["tabindex", "0"], ["role", "region"], ["aria-labelledby", `panel-${panel.id}-title`]]) {
+        if (scrolls[i]) node.setAttribute(name, value);
+        else node.removeAttribute(name);
+      }
+    });
+  };
+
   /** Last markup per node: unchanged panels keep their DOM, focus and scroll. */
   const rendered = new Map<HTMLElement, string>();
   const setHtml = (node: HTMLElement | null, content: Html): void => {
     const markup = content.toString();
-    if (!node || rendered.get(node) === markup) return;
+    if (!node || rendered.get(node) === markup || inUse(node)) return;
     rendered.set(node, markup);
     // Safe: `Html` only comes from the auto-escaping `html` template.
     node.innerHTML = markup;
@@ -75,6 +94,7 @@ export function initDashboard(): void {
         setHtml(node, empty("This panel could not be rendered."));
       }
     }
+    markScrollable();
   };
 
   // --- Data ----------------------------------------------------------------
@@ -125,7 +145,7 @@ export function initDashboard(): void {
         // only rise, even across a restart.
         if (event.seq <= lastSeq) return;
         lastSeq = event.seq;
-        store.pushEvent({ type: "event", ...event });
+        store.pushEvent(event);
       } catch {
         /* Skip a malformed event. */
       }
@@ -199,7 +219,15 @@ function trackSection(): void {
     (entries) => {
       const current = entries.find((entry) => entry.isIntersecting);
       if (!current) return;
-      for (const [id, link] of links) link.toggleAttribute("aria-current", id === current.target.id);
+      for (const [id, link] of links) {
+        if (id !== current.target.id) {
+          link.removeAttribute("aria-current");
+          continue;
+        }
+        link.setAttribute("aria-current", "true");
+        // Small screens scroll the nav sideways: keep the current tab in view.
+        link.closest("ul")?.scrollTo({ left: link.offsetLeft - 16 });
+      }
     },
     // A band just below the sticky header: whichever section crosses it is current.
     { rootMargin: "-20% 0px -75% 0px" },

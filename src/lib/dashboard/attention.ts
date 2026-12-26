@@ -34,7 +34,15 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
   const add = (tone: AttentionItem["tone"], area: string, text: string, detail?: string) =>
     items.push({ tone, area, text, ...(detail ? { detail } : {}) });
 
-  if (s.connectionError) add("error", "Connection", s.connectionError.code, s.connectionError.hint);
+  // Everything below may be out of date without a live connection, so say so first.
+  const lastUpdate = s.lastSuccessfulSnapshotAt && `Showing data from ${formatAge(Date.parse(s.lastSuccessfulSnapshotAt), now)}.`;
+  if (s.connectionError) {
+    add("error", "Connection", s.connectionError.code, [s.connectionError.hint, lastUpdate].filter(Boolean).join(" "));
+  } else if (lastUpdate && s.connectionState !== "connected") {
+    add("error", "Connection", "Contact lost, reconnecting", lastUpdate);
+  } else if (lastUpdate && s.stale) {
+    add("error", "Connection", "No fresh data", lastUpdate);
+  }
   for (const hint of s.scopeHints) add("warn", "Access", `${hint.method} needs ${hint.missingScopes.join(", ")}`);
 
   if (s.health && !s.health.ok) add("error", "Gateway", "Health check is failing");
@@ -103,12 +111,12 @@ export function buildAttention(s: DashboardSnapshot, now = Date.now()): Attentio
     else if (node.updateRequired) add("warn", "Node", `${node.name} needs an update`);
   }
   for (const lane of s.lanes) {
-    if (lane.blockedBy) add("warn", "Queue", `${lane.lane} is blocked by ${lane.blockedBy}`, plural(lane.queued, "queued task"));
+    // A full lane with nothing waiting is just busy.
+    if (lane.blockedBy && lane.queued > 0) add("warn", "Queue", `${lane.lane} is full`, `${plural(lane.queued, "task")} waiting`);
   }
   if (s.updateAvailable) {
     add("warn", "Update", `OpenClaw ${s.updateAvailable.latestVersion} is available`, `Running ${s.updateAvailable.currentVersion}`);
   }
-  if (s.reconnectCount > 0) add("warn", "Connection", `Reconnecting to the gateway (attempt ${s.reconnectCount})`);
 
   return items.sort((a, b) => Number(b.tone === "error") - Number(a.tone === "error"));
 }

@@ -52,12 +52,12 @@ All need only `operator.read`, except `system-presence`, which needs `operator.s
 | fast | `channels.status` | Channels |
 | fast | `agents.list`, `sessions.list` | Agents, Sessions |
 | fast | `cron.list`, `cron.status` | Scheduled jobs |
-| fast | `system.info` | Host |
+| fast | `system.info` | Gateway |
 | fast | `diagnostics.lanes` | Work queues |
 | fast | `system-presence` | Clients |
 | fast | `node.list` | Nodes |
 | fast | `audit.activity.list` | Audit trail |
-| slow | `systems.history` | Host load trend |
+| slow | `systems.history` | Gateway load trend |
 | slow | `usage.cost`, `sessions.usage` | Token usage, Where tokens go |
 | slow | `usage.status`, `models.authStatus`, `mcp.authStatus` | Quotas & sign-ins |
 | slow | `models.list`, `tools.catalog`, `skills.status` | Models, Tools, Skills |

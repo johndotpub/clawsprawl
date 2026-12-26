@@ -72,7 +72,7 @@ function names(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
     const r = rec(entry);
-    const name = str(entry) ?? str(r.name) ?? str(r.pluginId) ?? str(r.id) ?? str(r.owner) ?? str(r.path);
+    const name = str(entry) ?? str(r.name) ?? str(r.pluginId) ?? str(r.id) ?? str(r.ownerId) ?? str(r.owner) ?? str(r.path);
     return name ? [name] : [];
   });
 }
@@ -189,6 +189,15 @@ export function normalizeStatus(payload: unknown): StatusInfo {
   });
 }
 
+/** The gateway's own verdicts for a channel that runs but does not work. */
+const UNHEALTHY = /^(terminal-disconnect|blocked|ingress-unavailable|not-running|stuck|disconnected|stale-socket)$/;
+
+/** Not every channel reports a link. A short reconnect is not an outage yet. */
+function isLinkUp(row: Rec): boolean {
+  const state = str(row.healthState) ?? "";
+  return !UNHEALTHY.test(state) && (row.connected !== false || state === "reconnect-grace");
+}
+
 export function normalizeHealth(payload: unknown): HealthInfo {
   const health = rec(payload);
   const channels = rec(health.channels);
@@ -201,14 +210,14 @@ export function normalizeHealth(payload: unknown): HealthInfo {
     durationMs: num(health.durationMs),
     channels: ids.flatMap((id) => {
       const channel = rec(channels[id]);
-      // Bundled but unconfigured channels are not outages.
-      if (channel.configured === false) return [];
+      // Unconfigured or switched-off channels are not outages.
+      if (channel.configured === false || channel.enabled === false) return [];
       const probe = channel.probe ? rec(channel.probe) : undefined;
       return [
         compact({
           id,
           label: str(labels[id]) ?? id,
-          up: channel.running === true && (!probe || probe.ok === true),
+          up: channel.running === true && (!probe || probe.ok === true) && isLinkUp(channel),
           bot: str(rec(probe?.bot).username),
           probeMs: num(probe?.elapsedMs),
           error: str(channel.lastError) ?? str(probe?.error),
@@ -224,10 +233,11 @@ export function normalizeChannels(payload: unknown): ChannelsInfo {
   const status = rec(payload);
   const accounts: Record<string, ChannelAccountRow[]> = {};
   for (const [id, list] of Object.entries(rec(status.channelAccounts))) {
-    accounts[id] = rows(list, "").map((account) =>
+    const enabled = rows(list, "").filter((account) => account.enabled !== false);
+    accounts[id] = enabled.map((account) =>
       compact({
         id: str(account.accountId) ?? "default",
-        connected: bool(account.connected),
+        up: isLinkUp(account),
         bot: str(rec(account.bot).username),
         lastInboundAt: num(account.lastInboundAt),
         lastOutboundAt: num(account.lastOutboundAt),

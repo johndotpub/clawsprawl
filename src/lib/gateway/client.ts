@@ -128,8 +128,6 @@ export class GatewayClient {
   private state: ConnectionState = "idle";
   private reconnectEnabled = false;
   private reconnectDelayMs: number;
-  private reconnectAttempts = 0;
-  private readonly maxReconnectAttempts = 20;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stateListeners = new Set<StateListener>();
   private eventListeners = new Set<GatewayEventListener>();
@@ -155,8 +153,6 @@ export class GatewayClient {
     maxPayload: number;
     maxBufferedBytes: number;
   } | null = null;
-
-  /** Count of non-string (compressed/binary) WebSocket frames ignored this session. */
 
   /** Guards the one-time non-string frame warning so it logs once per client. */
   private nonStringFrameWarned = false;
@@ -508,7 +504,6 @@ export class GatewayClient {
               }
               this.setState("connected");
               this.reconnectEnabled = this.options.reconnect;
-              this.reconnectAttempts = 0;
               this.reconnectDelayMs = this.options.minReconnectDelayMs;
               this.schedulePrimaryRetry();
               resolve(helloOk);
@@ -663,13 +658,7 @@ export class GatewayClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.setState("error");
-      console.warn("[clawsprawl:client] max reconnect attempts reached");
-      return;
-    }
     this.setState("reconnecting");
-    this.reconnectAttempts++;
     const jitter = Math.floor(Math.random() * 150);
     const delay = Math.min(
       this.reconnectDelayMs + jitter,
@@ -678,7 +667,7 @@ export class GatewayClient {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect().catch((err) => {
-        console.warn("[clawsprawl:client] reconnect failed:", err);
+        this.options.onReconnectError?.(err);
         // Honor the gateway's retryAfterMs hint (UNAVAILABLE startup-sidecars,
         // gateway-suspending; OpenClaw >= 2026.10.5) as a backoff floor.
         const retryAfterMs = (err as { retryAfterMs?: unknown })?.retryAfterMs;
@@ -690,7 +679,8 @@ export class GatewayClient {
           this.options.maxReconnectDelayMs,
         );
         // A failed attempt has no open socket whose close would reschedule,
-        // so keep the backoff chain going here (bounded by max attempts).
+        // so keep the backoff chain going here. It never gives up: an
+        // unattended dashboard must come back whenever the gateway does.
         if (this.reconnectEnabled) this.scheduleReconnect();
       });
     }, delay);
