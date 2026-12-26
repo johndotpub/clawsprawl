@@ -16,20 +16,18 @@ export default defineConfig({
       exclude: [
         'src/**/*.test.ts',
         'src/**/types.ts',
-        // renderers.ts is a pure re-export file with no logic — coverage is covered by the individual renderer modules
-        'src/lib/dashboard/renderers.ts',
         // middleware.ts requires Astro runtime context (astro:middleware) — tested via e2e
         'src/middleware.ts',
-        // server-service.ts is a singleton integrating live gateway connections — tested via e2e and integration
-        'src/lib/gateway/server-service.ts',
+        // bootstrap.ts is DOM wiring: covered in a real browser by tests/e2e
+        'src/lib/dashboard/bootstrap.ts',
         // theme-switch.ts is browser-side vanilla JS (localStorage + DOM) — tested via e2e
         'src/scripts/theme-switch.ts',
       ],
       thresholds: {
-        lines: 84,
-        functions: 84,
-        branches: 82,
-        statements: 84,
+        lines: 90,
+        functions: 90,
+        branches: 85,
+        statements: 90,
       },
     },
   },

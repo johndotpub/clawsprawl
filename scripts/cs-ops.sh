@@ -31,11 +31,8 @@ Commands:
   theme list               List built-in theme ids
   theme get                Show the persisted server-default theme id
   theme set <id>           Persist PUBLIC_CLAWSPRAWL_THEME in .env
-  qa                       Run normal QA (test + build + e2e)
-  qa-strict                Run strict QA gates with coverage checks
   dev                      Start Astro dev server (SSR mode)
   start                    Start production SSR server
-  screenshots              Generate documentation screenshots
   tmux-up                  Start tmux session with dev pane
   tmux-attach              Attach to tmux session
   tmux-down                Stop tmux session
@@ -59,7 +56,6 @@ Examples:
   scripts/cs-ops.sh tmux-up --local --auto-init-local
   scripts/cs-ops.sh tmux-up --profile-file /path/to/my-profile.ts
   scripts/cs-ops.sh dev --profile-file /path/to/my-profile.ts
-  scripts/cs-ops.sh qa-strict
 EOF
 }
 
@@ -347,12 +343,6 @@ case "$COMMAND" in
       *)    echo "error: unknown theme subcommand: $subcmd" >&2; theme_list; exit 1 ;;
     esac
     ;;
-  qa)
-    run_in_root npm run qa
-    ;;
-  qa-strict)
-    run_in_root npm run qa:strict
-    ;;
   dev)
     ensure_profile
     run_in_root npm run dev
@@ -360,9 +350,6 @@ case "$COMMAND" in
   start)
     ensure_profile
     run_in_root npm run start
-    ;;
-  screenshots)
-    run_in_root npm run docs:screenshots
     ;;
   tmux-up)
     tmux_up

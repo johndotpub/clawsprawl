@@ -31,9 +31,7 @@ export interface AccessState {
   mode: ClawSprawlMode;
   privateConfigured: boolean;
   privateViewEnabled: boolean;
-  tokenModeEnabled: boolean;
   insecureModeEnabled: boolean;
-  sessionMaxAgeHours: number;
 }
 
 const privateSessions = new Map<string, PrivateSessionRecord>();
@@ -127,9 +125,7 @@ export function getAccessState(cookies: AstroCookies): AccessState {
     mode: config.mode,
     privateConfigured,
     privateViewEnabled,
-    tokenModeEnabled: config.mode === 'token',
     insecureModeEnabled,
-    sessionMaxAgeHours: config.sessionMaxAgeHours,
   };
 }
 

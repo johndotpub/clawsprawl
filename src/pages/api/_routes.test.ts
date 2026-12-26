@@ -2,10 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { APIContext } from 'astro';
 import type { GatewayServerService } from '../../lib/gateway/server-service';
 import { clearPrivateSessionsForTest, PRIVATE_SESSION_COOKIE } from '../../lib/auth/access';
+import { emptySnapshot } from '../../lib/dashboard/snapshot';
 import { initializeService } from '../../lib/gateway/server-service';
-import { GET as getDeprecatedDashboard } from './dashboard.json';
-import { GET as getDeprecatedEvents } from './events';
-import { GET as getDeprecatedHealth } from './health.json';
 import { GET as getPublicDashboard } from './public/dashboard.json';
 import { GET as getPublicEvents } from './public/events';
 import { GET as getPrivateDashboard } from './private/dashboard.json';
@@ -13,116 +11,15 @@ import { GET as getPrivateEvents } from './private/events';
 import { GET as getPrivateHealth } from './private/health.json';
 import { DELETE as deletePrivateSession, POST as postPrivateSession } from './private/session';
 
-vi.mock('../../lib/gateway/server-service', () => {
-  const unsubscribeEvent = vi.fn();
-  const unsubscribeSnapshot = vi.fn();
-
-  const snapshot = {
-    connectionState: 'connected',
-    lastUpdatedAt: '2026-04-12T00:00:00.000Z',
-    lastSuccessfulSnapshotAt: '2026-04-12T00:00:00.000Z',
-    stale: false,
-    reconnectCount: 0,
-    errorCount: 0,
-    agents: [{ id: 'ceo', workspace: '/srv/openclaw/workspaces/ceo' }],
-    sessions: [{ key: 'agent:ceo:main' }],
-    activeRunIds: [],
-    shutdown: null,
-    cronJobs: [],
-    cronRuns: [],
-    models: [],
-    health: {
-      ok: true,
-      ts: 123,
-      channels: {
-        slack: { running: true, probeOk: true, botUsername: 'secret-bot', lastError: 'private failure' },
-      },
-      channelOrder: ['slack'],
-      channelLabels: { slack: 'Slack' },
-    },
-    status: null,
-    presence: [{ host: 'ws-1', ts: 1 }],
-    usageCost: null,
-    usageStatus: {
-      updatedAt: 1712345678000,
-      providers: [{ provider: 'openai', status: 'ok', used: 100, limit: 1000, remaining: 900, resetAt: 1712400000000 }],
-    },
-    toolsCatalog: null,
-    skillsStatus: {
-      workspaceDir: '/srv/openclaw/skills',
-      managedSkillsDir: '/srv/openclaw/skills-managed',
-      skills: [{
-        name: 'taskflow',
-        description: 'task workflow helper',
-        source: 'bundled',
-        bundled: true,
-        always: false,
-        disabled: false,
-        eligible: true,
-        missing: { bins: ['bash'], env: ['OPENAI_API_KEY'] },
-      }],
-    },
-    channelsStatus: {
-      ts: 123,
-      channelOrder: ['slack'],
-      channelLabels: { slack: 'Slack' },
-      channels: {
-        slack: { configured: true, running: true, lastStartAt: 10, lastStopAt: null, lastError: 'private failure' },
-      },
-      channelAccounts: {
-        slack: [{
-          accountId: 'ops',
-          enabled: true,
-          configured: true,
-          running: true,
-          connected: true,
-          lastStartAt: 10,
-          lastStopAt: null,
-          lastError: 'private failure',
-          lastInboundAt: 11,
-          lastOutboundAt: 12,
-          reconnectAttempts: 2,
-          bot: { id: 'bot-1', username: 'secret-bot' },
-        }],
-      },
-    },
-    cronScheduler: {
-      enabled: true,
-      jobs: 2,
-      nextWakeAtMs: 123,
-      storePath: '/srv/openclaw/cron/jobs.db',
-    },
-    memoryStatus: null,
-    configData: { logLevel: 'debug' },
-    fileStatus: [{ path: 'src/index.ts', status: 'modified' }],
-    sessionDetails: [{ key: 'agent:ceo:main', status: 'running' }],
-    sessionsByAgent: new Map([['ceo', 1]]),
-    serverVersion: '2026.4.11',
-    availableMethods: ['status', 'agents.list', 'config.get'],
-    availableEvents: ['tick', 'session.tool'],
-  };
-
-  const onEvent = vi.fn((listener: (event: unknown) => void) => {
-    listener({ event: 'session.tool', payload: { tool: 'bash' }, seq: 1 });
-    return unsubscribeEvent;
-  });
-
-  const onSnapshotUpdated = vi.fn((listener: () => void) => {
-    listener();
-    return unsubscribeSnapshot;
-  });
-
+vi.mock('../../lib/gateway/server-service', async (original) => {
+  const { sampleSnapshot } = await import('../../../tests/support/snapshot');
   const service = {
-    getSnapshot: vi.fn(() => snapshot),
-    onEvent,
-    onSnapshotUpdated,
-    connectionState: 'connected',
+    getSnapshot: vi.fn(() => sampleSnapshot()),
+    recentEvents: vi.fn(() => [{ type: 'event', event: 'session.tool', payload: { tool: 'bash' }, seq: 1 }]),
+    onEvent: vi.fn(() => vi.fn()),
+    onSnapshotUpdated: vi.fn(() => vi.fn()),
   };
-
-  return {
-    getServerService: vi.fn(() => service),
-    initializeService: vi.fn(async () => service),
-  };
+  return { ...(await original<object>()), initializeService: vi.fn(async () => service) };
 });
 
 function createCookies(initial = new Map<string, string>()) {
@@ -158,30 +55,12 @@ describe('api routes', () => {
     delete process.env.CLAWSPRAWL_SESSION_MAX_AGE_HOURS;
   });
 
-  it('returns 410 for deprecated mixed routes', async () => {
-    expect((await getDeprecatedDashboard({} as unknown as APIContext)).status).toBe(410);
-    expect((await getDeprecatedEvents({} as unknown as APIContext)).status).toBe(410);
-    expect((await getDeprecatedHealth({} as unknown as APIContext)).status).toBe(410);
-  });
-
-  it('serializes public dashboard snapshot without private fields', async () => {
+  it('serves the public allowlist', async () => {
     const response = await getPublicDashboard({} as unknown as APIContext);
     expect(response.status).toBe(200);
-
-    const json = await response.json();
-    // Route serializes exactly the status-page allowlist (see public-private.ts).
-    expect(Object.keys(json).sort()).toEqual(['connectionState', 'lastSuccessfulSnapshotAt', 'lastUpdatedAt', 'shutdown', 'stale', 'summary']);
-    expect(json.connectionState).toBe('connected');
-    expect(json.summary.agents).toEqual([{ id: 'ceo', busy: false, sessions: 1 }]);
-    expect(json.summary.skillCount).toBe(1);
-    expect(JSON.stringify(json)).not.toContain('secret-bot');
-    expect(JSON.stringify(json)).not.toContain('private failure');
-    expect(JSON.stringify(json)).not.toContain('src/index.ts');
-    expect(JSON.stringify(json)).not.toContain('ws-1');
-    expect(JSON.stringify(json)).not.toContain('/srv/openclaw');
-    expect(JSON.stringify(json)).not.toContain('OPENAI_API_KEY');
-    expect(JSON.stringify(json)).not.toContain('taskflow');
-    expect(JSON.stringify(json)).not.toContain('openai');
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    // Contents are covered by the leak test in public-private.test.ts.
+    expect(Object.keys(await response.json()).sort()).toEqual(['connectionState', 'lastSuccessfulSnapshotAt', 'lastUpdatedAt', 'shutdown', 'stale', 'summary']);
   });
 
   it('requires private auth for private snapshot and health', async () => {
@@ -208,25 +87,14 @@ describe('api routes', () => {
 
     const dashboardJson = await dashboard.json();
     const healthJson = await health.json();
-    expect(dashboardJson.configData).toEqual({ logLevel: 'debug' });
-    expect(dashboardJson.fileStatus).toHaveLength(1);
-    expect(dashboardJson.sessionsByAgent).toEqual({ ceo: 1 });
+    expect(dashboardJson.models).toHaveLength(4);
+    expect(dashboardJson.summary.status).toBe('degraded');
     expect(healthJson.ok).toBe(true);
   });
 
   it('returns 503 for private health when gateway is disconnected', async () => {
     vi.mocked(initializeService).mockResolvedValueOnce({
-      getSnapshot: () => ({
-        connectionState: 'error',
-        lastUpdatedAt: null,
-        lastSuccessfulSnapshotAt: null,
-        stale: true,
-        reconnectCount: 0,
-        errorCount: 1,
-        serverVersion: '2026.4.11',
-        availableMethods: ['status'],
-        availableEvents: ['tick'],
-      }),
+      getSnapshot: () => ({ ...emptySnapshot(), connectionState: 'error' }),
     } as unknown as GatewayServerService);
 
     const cookies = createCookies();
@@ -323,6 +191,36 @@ describe('api routes', () => {
     expect((await getPrivateDashboard({ cookies } as unknown as APIContext)).status).toBe(200);
     expect((await getPrivateHealth({ cookies } as unknown as APIContext)).status).toBe(200);
     expect((await getPrivateEvents({ cookies } as unknown as APIContext)).status).toBe(200);
+  });
+
+  it('rejects form posts and rate-limits repeated bad tokens', async () => {
+    const attempt = (headers: Record<string, string>) =>
+      postPrivateSession({
+        request: new Request('http://localhost/api/private/session', { method: 'POST', headers }),
+        cookies: createCookies(),
+        clientAddress: '203.0.113.9',
+      } as unknown as APIContext);
+    expect((await attempt({ 'Content-Type': 'text/plain' })).status).toBe(415);
+    const statuses = [];
+    for (let i = 0; i < 30; i++) statuses.push((await attempt({ authorization: 'Bearer wrong' })).status);
+    expect(statuses[0]).toBe(401);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it('ends an operator stream once its session is gone', async () => {
+    vi.useFakeTimers();
+    const cookies = createCookies();
+    await postPrivateSession({
+      request: new Request('http://localhost/api/private/session', { method: 'POST', headers: { authorization: 'Bearer private-token' } }),
+      cookies,
+    } as unknown as APIContext);
+    const reader = (await getPrivateEvents({ cookies } as unknown as APIContext)).body!.getReader();
+    await deletePrivateSession({ cookies } as unknown as APIContext);
+    await vi.advanceTimersByTimeAsync(30_000);
+    let done = false;
+    while (!done) ({ done } = await reader.read());
+    expect(done).toBe(true);
+    vi.useRealTimers();
   });
 
   it('returns public and private SSE streams with expected event shapes', async () => {

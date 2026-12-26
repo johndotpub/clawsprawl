@@ -155,14 +155,14 @@ describe("GatewayClient socket lifecycle", () => {
   });
 
   it("rejects non-loopback URLs before dialing, including the fallback", async () => {
-    const remote = new GatewayClient({ url: "ws://10.0.0.5:18789/ws", reconnect: false });
-    await expect(remote.connect()).rejects.toThrow(/Non-loopback/);
+    const remote = new GatewayClient({ url: "ws://192.0.2.5:18789/ws", reconnect: false });
+    await expect(remote.connect()).rejects.toThrow(/must be loopback/);
     expect(sockets()).toHaveLength(0);
 
     const remoteFallback = new GatewayClient({ url: PRIMARY, fallbackUrl: "ws://evil.example/ws", token: "SECRET", reconnect: false });
     const connected = remoteFallback.connect();
     sockets()[0]!.onerror?.();
-    await expect(connected).rejects.toThrow(/Non-loopback/);
+    await expect(connected).rejects.toThrow(/must be loopback/);
     expect(sockets()).toHaveLength(1);
   });
 

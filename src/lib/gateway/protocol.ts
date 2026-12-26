@@ -345,17 +345,6 @@ export function isEventFrame(value: unknown): value is EventFrame {
 }
 
 /**
- * Type guard: is this frame a RequestFrame? @internal
- *
- * @param value - The value to check.
- * @returns `true` if `value` is a {@link RequestFrame}.
- */
-export function isRequestFrame(value: unknown): value is RequestFrame {
- if (typeof value !== "object" || value === null) return false;
- return (value as Record<string, unknown>).type === "req";
-}
-
-/**
  * Check if an event frame is the connect challenge sent by the gateway
  * immediately after WebSocket upgrade.
  *

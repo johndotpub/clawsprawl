@@ -4,23 +4,65 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [Unreleased]
+## [0.70.0 «Clear Signal»] - Unreleased
+
+_Every gateway read was checked against a live OpenClaw 2026.12.21. Several panels had been reading fields the gateway does not send, so they were empty or wrong. They now work, the dashboard leads with what is broken, and there is less code. The version skips 0.69._
+
+### ⚠️ Breaking
+
+- **Node.js 26.15.1 or later is required.** Every earlier 26.x release has a critical memory-corruption flaw in `JSON.parse` (CVE-2026-143945), and ClawSprawl parses JSON from the network.
+- **`/api/private/dashboard.json` has a new shape** (see `src/lib/dashboard/snapshot.ts`). The public payload keeps its shape.
+- **Removed:** `/api/dashboard.json`, `/api/events` and `/api/health.json`, which only answered `410 Gone`, and the npm scripts `preview`, `astro`, `qa`, `tmux:up`, `profile:local:init`, `lint:shell`, `test:unit:coverage`, `test:docs:coverage`, `test:e2e:coverage` and `audit:prod`. `npm run ops` still covers profiles and tmux.
+- **Removed profile fields:** `heroTag`, `statGateway` and `statAccess`, deprecated in 0.68. Delete them from local profiles.
+
+### Fixed
+
+- **`npm run start` and the container image did not start.** Both passed Node a flag that does not exist (`--allow-fs`). CI now boots the built image.
+- **`.env` was ignored** by `npm run dev` and `npm run start`.
+- **`.env.example` recommended a client identity the gateway always refuses**, and the docs approved devices by the wrong id.
+- **Live session events never arrived:** the server did not call `sessions.subscribe`. Live update notices were read from the wrong place too.
+- **Audit trail** was always empty, **provider quotas** never showed usage, and **node names** never appeared: all three read the wrong fields.
+- **Token usage** covered one agent. It now covers all of them.
+- **Scheduled jobs** hid disabled jobs, and showed `n/a` for interval and one-time schedules.
+- **Memory** reported a failure when embeddings had simply not been checked. **Channels** that do not report a connection state read as disconnected, and unconfigured channels counted as outages.
+- One slow gateway call (up to 4.4 s) held back every panel, and every gateway event re-ran all 19 reads.
+- In `insecure` mode the operator's live stream was cut every 60 seconds.
+- Browsers were not told when the gateway connection dropped.
 
 ### Security
 
-- **Cleared the advisories that had re-broken the audit gate on `main`.** `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server) and `semver` 7.8.5 → 7.8.6 (GHSA-rfgr-cjwv-66j6, ReDoS), plus `css-what` 8, `css-select` 7 and `domutils` 4.1.2 for the parser and traversal denial-of-service advisories under `astro` → `svgo`. Production and full-tree audits are back to **0 vulnerabilities**.
-- `css-select`, `css-what`, `domutils` and `semver` are pinned through `overrides`. The first two are a major ahead of what `svgo` 4.1.0 requests, so drop them once `svgo` catches up.
+- `vite` 8.3.5 → 8.4.6 (GHSA-p4f5-76q4-ffq7, critical: remote code execution through a network-exposed dev server), `semver` 7.8.6, and patched `css-what`, `css-select` and `domutils`. Production and full-tree audits: **0 vulnerabilities**.
+- A refused connection to a configured gateway was retried against `127.0.0.1:18789`, sending the token to whatever listens there. The fallback now applies only to the built-in default.
+- Gateway text is escaped by one HTML template instead of by hand in each renderer.
+- Raw session, job, channel and usage rows are cut to an allowlist before they reach the operator's browser.
 
 ### Added
 
-- `npm run typecheck:native` type-checks the `.ts` sources with TypeScript 7.1.2 and is part of `qa:strict`. It is installed beside TypeScript 6 as `@typescript/native`, because `astro check` and `typescript-eslint` still need the TypeScript 6 API.
+- **Needs attention:** failing and switched-off jobs, undelivered results, channels, quotas, expiring sign-ins, MCP servers, plugins, secrets, disk, memory, nodes, queues, updates and missing scopes, ranked, with the gateway's error text.
+- **Host:** CPU, memory, disk, event loop and load trend. **Work queues:** active and waiting work per lane. **Where tokens go:** the last 30 days by model, agent and tool.
+- Sessions show model and context use, running first. Jobs show duration, failure streak and next run. Usage has a 30-day chart with cost.
+- The live feed starts with recent events instead of empty.
+- Connection problems name their cause and the exact command that fixes them. A dashboard waiting for approval connects by itself once approved.
+- `npm run demo`: the operator view on sample data, with no gateway.
+- Theme and profile can be set when a container starts, not only at build time.
+- `npm run typecheck:native` checks `.ts` files with TypeScript 7.1.2, installed beside TypeScript 6 as `@typescript/native`.
 
-### Changed: Dependencies
+### Changed
 
-- Production: `astro` 7.4.13 → 7.5.3, `@astrojs/node` 11.1.14 → 11.2.2, `@fontsource/jetbrains-mono` 5.3.0 → 5.3.1.
-- Dev: `@playwright/test` 1.65.1 → 1.66.1, `eslint` 10.16.0 → 10.17.0, `@typescript-eslint/*` 8.74.0 → 8.77.0, `@types/node` 26.6.11 → 26.6.12, `minimatch` 11.0.9 → 11.0.26, `cross-spawn` 7.0.6 → 7.1.2.
-- Container: `chainguard/node` base image digest `aaf2e52` → `0025951` (all four stages).
-- `tsconfig.json`: the `@/*` path is now relative (`./src/*`), which TypeScript 7 requires.
+- The public view is a single-screen status page. The operator view uses tables, and marks the current section in its navigation. The header no longer covers small screens.
+- Event filters: 11 groups behind one control instead of 20 checkboxes, with keepalive traffic hidden at first.
+- `npm run setup:device` prints lines you can paste into `.env`.
+- Dependencies: `astro` 7.5.3, `@astrojs/node` 11.2.2, `eslint` 10.17.0, `@typescript-eslint/*` 8.77.0, `@playwright/test` 1.66.1, and a current `chainguard/node` image. `overrides` went from 16 entries to the 3 that still do something: `css-select`, `css-what` and `domutils`, until `svgo` catches up.
+
+### Removed
+
+- The Skill Proposals panel (OpenClaw retired its method) and the memory "dreaming" rows (no longer reported).
+- 2,800 lines of finished plans and research notes. The docs are now four guides, checked against the code by a test.
+
+### Testing
+
+- A mock gateway that speaks the real protocol. The gateway service is tested over a live socket and counts toward coverage.
+- End-to-end tests run the production build in all three access modes, including operator login, and fail on any console or CSP error.
 
 ## [0.68.0 «Clean Sweep»] - 2026-11-29
 

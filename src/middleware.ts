@@ -9,7 +9,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   const response = await next();
 
-  const corsOrigin = import.meta.env.CORS_ALLOW_ORIGIN ?? '';
+  const corsOrigin = process.env.CORS_ALLOW_ORIGIN;
   if (corsOrigin) {
     response.headers.set('Access-Control-Allow-Origin', corsOrigin);
   }

@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { listProfileIds, registerLocalProfiles, resolveMainframeProfile } from './index';
+import { registerLocalProfiles, resolveMainframeProfile } from './index';
 import type { MainframeProfile } from './types';
 
 describe('mainframe profiles', () => {
-  it('exposes public profile ids', () => {
-    const ids = listProfileIds();
-    expect(ids).toContain('public-demo');
-    expect(ids).toContain('sprawl-lab');
-  });
-
   it('defaults to sprawl-lab profile for unknown ids', () => {
     const profile = resolveMainframeProfile('unknown-profile');
     expect(profile.id).toBe('sprawl-lab');
@@ -25,11 +19,8 @@ describe('mainframe profiles', () => {
     const localProfile: MainframeProfile = {
       id: 'private-local',
       label: 'Private Local',
-      heroTag: 'x',
       heroTitle: 'x',
       heroDescription: 'x',
-      statAccess: 'x',
-      statGateway: 'WS :18789',
     };
 
     registerLocalProfiles(target, {

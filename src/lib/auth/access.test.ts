@@ -157,7 +157,7 @@ describe('requiresPrivateSession', () => {
 
 describe('resolveClientIp', () => {
   const spoofed = () => new Request('http://localhost/api/private/session', {
-    headers: { 'x-forwarded-for': '6.6.6.6, 10.0.0.2', 'x-real-ip': '7.7.7.7' },
+    headers: { 'x-forwarded-for': '6.6.6.6, 192.0.2.2', 'x-real-ip': '7.7.7.7' },
   });
 
   afterEach(() => {
@@ -174,13 +174,13 @@ describe('resolveClientIp', () => {
 
   it('takes the rightmost X-Forwarded-For hop behind a trusted proxy', () => {
     process.env.CLAWSPRAWL_TRUST_PROXY = 'true';
-    expect(resolveClientIp(spoofed(), '10.0.0.1')).toBe('10.0.0.2');
+    expect(resolveClientIp(spoofed(), '192.0.2.1')).toBe('192.0.2.2');
   });
 
   it('falls back to X-Real-IP, then the socket, behind a trusted proxy', () => {
     process.env.CLAWSPRAWL_TRUST_PROXY = '1';
     const realIpOnly = new Request('http://localhost/', { headers: { 'x-real-ip': '198.51.100.4' } });
-    expect(resolveClientIp(realIpOnly, '10.0.0.1')).toBe('198.51.100.4');
-    expect(resolveClientIp(new Request('http://localhost/'), '10.0.0.1')).toBe('10.0.0.1');
+    expect(resolveClientIp(realIpOnly, '192.0.2.1')).toBe('198.51.100.4');
+    expect(resolveClientIp(new Request('http://localhost/'), '192.0.2.1')).toBe('192.0.2.1');
   });
 });

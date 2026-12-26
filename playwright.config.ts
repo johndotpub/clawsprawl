@@ -1,41 +1,44 @@
 import { defineConfig, devices } from '@playwright/test';
-import os from 'node:os';
-import path from 'node:path';
 
-const playwrightOutputDir = process.env.PLAYWRIGHT_OUTPUT_DIR
-  ?? path.join(os.tmpdir(), 'clawsprawl-playwright-test-results');
+/**
+ * End-to-end tests run the production build (`npm run start`) against the mock
+ * gateway, once per access mode. That covers what a dev server hides: the
+ * start script's permission flags, the CSP, and bundled assets.
+ */
+const GATEWAY_PORT = 18790;
+export const OPERATOR_TOKEN = 'e2e-operator-token';
+export const URLS = { public: 'http://127.0.0.1:4401', token: 'http://127.0.0.1:4402', insecure: 'http://127.0.0.1:4403' };
+
+const app = (mode: keyof typeof URLS) => ({
+  command: 'npm run start',
+  url: URLS[mode],
+  reuseExistingServer: false,
+  env: {
+    HOST: '127.0.0.1',
+    PORT: new URL(URLS[mode]).port,
+    CLAWSPRAWL_MODE: mode,
+    CLAWSPRAWL_PRIVATE_TOKEN: OPERATOR_TOKEN,
+    OPENCLAW_GATEWAY_TOKEN: 'mock',
+    OPENCLAW_GATEWAY_WS_URL: `ws://127.0.0.1:${GATEWAY_PORT}/ws`,
+  },
+});
 
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
+  forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  outputDir: playwrightOutputDir,
+  outputDir: 'test-results',
   use: {
-    baseURL: 'http://127.0.0.1:4321',
-    trace: 'on-first-retry',
+    ...devices['Desktop Chrome'],
+    trace: 'retain-on-failure',
+    // Use an installed Chrome instead of Playwright's download when set.
+    launchOptions: { executablePath: process.env.CHROME_PATH },
   },
-  projects: [
-    {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
-    },
+  webServer: [
+    { command: `node tests/support/mock-gateway.mjs ${GATEWAY_PORT}`, url: `http://127.0.0.1:${GATEWAY_PORT}`, reuseExistingServer: false },
+    app('public'),
+    app('token'),
+    app('insecure'),
   ],
-  webServer: {
-    // `--ignore-lock` keeps the server in the foreground. Since astro 7.4,
-    // `astro dev` auto-detects AI-agent shells and detaches into the
-    // background, so Playwright saw its child exit and aborted with
-    // "Process from config.webServer exited early". It also skips the dev
-    // lock file, so a stray background server cannot block the test run.
-    command: 'npm run dev -- --host 127.0.0.1 --port 4321 --ignore-lock',
-    port: 4321,
-    // Reuse is a convenience for local test runs, but it silently breaks the
-    // docs:screenshots capture: that script runs two passes with different
-    // CLAWSPRAWL_MODE values, and a reused server keeps whichever mode it was
-    // started with. Observed 2026-09-14 — the `public` pass captured an
-    // `insecure` (private-unlocked) server, so every stored screenshot said
-    // "private view unlocked" and the public-locked image leaked session
-    // counts. Never reuse when capturing screenshots.
-    reuseExistingServer: !process.env.CI && !process.env.DOCS_SCREENSHOTS,
-    timeout: 120000,
-  },
 });

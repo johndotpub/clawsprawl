@@ -1,6 +1,6 @@
 {
   "name": "@johndotpub/clawsprawl",
-  "description": "ClawSprawl dashboard for autonomous multi-agent operations.",
+  "description": "Observability dashboard for OpenClaw agent fleets.",
   "homepage": "https://github.com/johndotpub/clawsprawl",
   "repository": {
     "type": "git",
@@ -12,13 +12,12 @@
   "keywords": [
     "astro",
     "dashboard",
+    "observability",
     "openclaw",
-    "operations",
-    "sse",
     "websocket"
   ],
   "type": "module",
-  "version": "0.68.0",
+  "version": "0.70.0",
   "license": "Unlicense",
   "private": false,
   "files": [
@@ -28,32 +27,24 @@
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=26.1.0"
+    "node": ">=26.15.1"
   },
   "scripts": {
-    "dev": "astro dev",
+    "dev": "node --env-file-if-exists=.env node_modules/astro/bin/astro.mjs dev",
+    "demo": "node scripts/demo.mjs",
     "build": "astro build",
-    "preview": "astro preview",
-    "astro": "astro",
-    "test": "vitest run",
-    "test:unit:coverage": "vitest run --coverage",
+    "start": "NODE_ENV=production node --env-file-if-exists=.env --permission --allow-fs-read=. --allow-fs-read=/tmp --allow-fs-write=/tmp --allow-net dist/server/entry.mjs",
     "lint": "eslint . --max-warnings 0",
-    "lint:shell": "command -v shellcheck >/dev/null 2>&1 || { echo 'shellcheck not installed, skipping'; exit 0; } && shellcheck scripts/*.sh",
     "typecheck": "astro check",
     "typecheck:native": "node node_modules/@typescript/native/bin/tsc --noEmit",
-    "test:e2e": "playwright test",
-    "test:e2e:coverage": "E2E_COVERAGE=1 playwright test tests/e2e/code-coverage.spec.ts",
-    "test:docs:coverage": "node scripts/qa/docs-coverage.mjs",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "npm run build && playwright test",
+    "qa:strict": "npm run lint && npm run typecheck && npm run typecheck:native && npm run test:coverage && npm run build",
     "audit": "node scripts/qa/audit-check.mjs",
-    "audit:prod": "node scripts/qa/audit-check.mjs --omit=dev --audit-level=moderate",
-    "docs:screenshots": "DOCS_SCREENSHOTS=1 OPENCLAW_GATEWAY_WS_URL=ws://127.0.0.1:18789/ws OPENCLAW_GATEWAY_HTTP_URL=http://127.0.0.1:18789 CLAWSPRAWL_MODE=public playwright test tests/e2e/docs-screenshots.spec.ts && DOCS_SCREENSHOTS=1 OPENCLAW_GATEWAY_WS_URL=ws://127.0.0.1:18789/ws OPENCLAW_GATEWAY_HTTP_URL=http://127.0.0.1:18789 CLAWSPRAWL_MODE=insecure playwright test tests/e2e/docs-screenshots.spec.ts",
-    "qa": "npm run test && npm run build && npm run test:e2e",
-    "qa:strict": "npm run lint && npm run lint:shell && npm run typecheck && npm run typecheck:native && npm run test:unit:coverage && npm run test:docs:coverage && npm run build",
-    "ops": "bash scripts/cs-ops.sh",
-    "tmux:up": "bash scripts/cs-ops.sh tmux-up",
-    "profile:local:init": "node scripts/setup-local-profile.mjs",
+    "docs:screenshots": "npm run build && DOCS_SCREENSHOTS=1 playwright test docs-screenshots",
     "setup:device": "node scripts/setup-device-identity.mjs",
-    "start": "NODE_ENV=production node --allow-fs=dist --allow-fs=/tmp --allow-net dist/server/entry.mjs"
+    "ops": "bash scripts/cs-ops.sh"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.2",
@@ -72,32 +63,15 @@
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.17.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
   },
   "overrides": {
-    "brace-expansion": "^5.0.12",
     "css-select": "^7.0.0",
     "css-what": "^8.1.0",
-    "devalue": "^5.9.4",
-    "domutils": "^4.1.2",
-    "esbuild": "0.28.1",
-    "fast-uri": "3.1.9",
-    "http-cache-semantics": "^4.3.0",
-    "postcss": "^8.5.25",
-    "semver": "^7.8.6",
-    "sharp": "^0.35.5",
-    "smol-toml": "^1.9.1",
-    "source-map-js": "^1.2.2",
-    "undici": "^8.12.3",
-    "vite": "^8.4.6",
-    "yaml": "^2.9.0",
-    "zod": "^4.6.7"
+    "domutils": "^4.1.2"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
-  },
-  "allowScripts": {
-    "esbuild@0.28.1": true,
-    "sharp@0.35.4": true
   }
 }

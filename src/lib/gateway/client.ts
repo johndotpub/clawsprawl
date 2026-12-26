@@ -18,49 +18,21 @@ import type {
 } from "./types";
 
 /**
- * Verify the gateway challenge nonce and enforce loopback-only operation.
- *
- * clawsprawl connects device-less (no `device` block, `client.id: 'gateway-client'`,
- * shared-token loopback trust path). The modern gateway requires nonce signing for
- * any device-bearing client; device-less operator connects are only trusted on
- * loopback (or via `trusted-proxy` / `allowInsecureAuth`). A non-loopback `wss://`
- * gateway without device identity will clear scopes to empty and silently fail
- * scope-gated RPCs/events.
- *
- * This guard fails fast on non-loopback URLs so operators get a clear error instead
- * of a silently-broken dashboard. Remote `wss://` support requires implementing
- * device identity + v3 nonce signing (see roadmap).
- *
- * @param _nonce - The nonce string received in the connect.challenge event (unused
- *   until device-auth is implemented).
- * @param gatewayUrl - The gateway URL to check for loopback trust.
- * @returns `true` if the gateway URL is loopback; throws on non-loopback without device identity.
+ * Refuse to dial anything but loopback, so the shared token and the device
+ * signature never leave this machine. Reach a remote gateway through a
+ * tunnel that ends on localhost (SSH, Tailscale, cloudflared).
  */
-export function verifyGatewayNonce(
-  _nonce: string,
-  gatewayUrl?: string,
-): boolean {
-  if (!gatewayUrl) return true;
+export function assertLoopback(gatewayUrl: string): void {
+  let host: string;
   try {
-    const parsed = new URL(gatewayUrl);
-    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const isLoopback =
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "0.0.0.0" ||
-      host === "::1";
-    if (!isLoopback) {
-      throw new Error(
-        `Non-loopback gateway URL (${host}) requires device identity + nonce signing. ` +
-          "clawsprawl currently supports loopback-only operation. " +
-          "See docs/architecture-overview.md and roadmap for remote gateway support.",
-      );
-    }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("Non-loopback")) throw err;
-    // Malformed URL — let the WebSocket connect fail naturally
+    host = new URL(gatewayUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return; // Malformed: let the WebSocket report it.
   }
-  return true;
+  if (["localhost", "127.0.0.1", "0.0.0.0", "::1"].includes(host)) return;
+  throw new Error(
+    `Gateway URL must be loopback, got "${host}". Tunnel the remote gateway to localhost; see docs/deployment-guide.md.`,
+  );
 }
 
 /** Detach every handler, then close, so a retired socket emits nothing. */
@@ -185,7 +157,6 @@ export class GatewayClient {
   } | null = null;
 
   /** Count of non-string (compressed/binary) WebSocket frames ignored this session. */
-  private _nonStringFrameCount = 0;
 
   /** Guards the one-time non-string frame warning so it logs once per client. */
   private nonStringFrameWarned = false;
@@ -234,15 +205,6 @@ export class GatewayClient {
     maxBufferedBytes: number;
   } | null {
     return this._policy;
-  }
-
-  /**
-   * Number of non-string WebSocket frames ignored (compressed or binary).
-   * A non-zero value means the gateway negotiated a compression extension we
-   * cannot decode; frames are dropped rather than parsed as text.
-   */
-  get nonStringFrameCount(): number {
-    return this._nonStringFrameCount;
   }
 
   // --- Connection lifecycle ---
@@ -397,10 +359,8 @@ export class GatewayClient {
     if (this.options.origin) {
       wsOptions.headers = { Origin: this.options.origin };
     }
-    // Loopback guard runs before dialing so the shared token is never sent to
-    // a non-loopback host, and checks the URL actually being dialled (the
-    // fallback too). It throws, which rejects this async call immediately.
-    verifyGatewayNonce("", targetUrl);
+    // Checks the URL actually being dialled, the fallback included.
+    assertLoopback(targetUrl);
     const generation = this.generation;
     let ws: WebSocket;
     if (Object.keys(wsOptions).length > 0) {
@@ -503,7 +463,6 @@ export class GatewayClient {
 
       ws.onmessage = (message) => {
         if (typeof message.data !== "string") {
-          this._nonStringFrameCount += 1;
           if (!this.nonStringFrameWarned) {
             this.nonStringFrameWarned = true;
             console.warn(

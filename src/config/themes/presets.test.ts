@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_THEMES, sprawlTheme } from './presets';
-import { isKnownTheme, listThemeIds, listThemes, resolveTheme } from './index';
+import { listThemes, resolveTheme } from './index';
 import { DEFAULT_THEME_ID } from './types';
 
 const TOKEN_KEYS = [
@@ -81,12 +81,6 @@ describe('theme presets', () => {
 });
 
 describe('theme resolver', () => {
-  it('lists all preset ids', () => {
-    expect(listThemeIds()).toContain('sprawl');
-    expect(listThemeIds()).toContain('slate');
-    expect(listThemeIds()).toContain('cyberpunk');
-  });
-
   it('listThemes returns all themes in order', () => {
     expect(listThemes()).toHaveLength(BUILTIN_THEMES.length);
     expect(listThemes()[0]?.id).toBe('sprawl');
@@ -105,12 +99,5 @@ describe('theme resolver', () => {
   it('resolves known themes correctly', () => {
     expect(resolveTheme('cyberpunk').id).toBe('cyberpunk');
     expect(resolveTheme('midnight').id).toBe('midnight');
-  });
-
-  it('narrows id type via isKnownTheme', () => {
-    expect(isKnownTheme('sprawl')).toBe(true);
-    expect(isKnownTheme('nope')).toBe(false);
-    expect(isKnownTheme(undefined)).toBe(false);
-    expect(isKnownTheme(null)).toBe(false);
   });
 });

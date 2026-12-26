@@ -3,7 +3,7 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import '../styles/global.css';
-import { resolveTheme } from '../config/themes';
+import { activeTheme } from '../config/site';
 
 interface Props {
   title?: string;
@@ -12,10 +12,10 @@ interface Props {
 
 const {
   title = 'ClawSprawl',
-  description = 'Agent swarm operations interface for ClawSprawl.'
+  description = 'Live status of an OpenClaw agent fleet.'
 } = Astro.props;
 
-const theme = resolveTheme(import.meta.env.PUBLIC_CLAWSPRAWL_THEME);
+const theme = activeTheme();
 const themeVars = Object.entries(theme.tokens)
   .map(([k, v]) => `${k}: ${v};`)
   .join(' ');
@@ -33,7 +33,7 @@ const canonicalUrl = Astro.site ? new URL(Astro.url.pathname, Astro.site) : null
     <meta name="generator" content={Astro.generator} />
     <meta name="theme-color" content={theme.themeColor} />
     <meta name="robots" content="noindex, nofollow" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self';" />
     {canonicalUrl && <link rel="canonical" href={canonicalUrl.href} />}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 

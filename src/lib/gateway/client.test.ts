@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GatewayClient, verifyGatewayNonce } from "./client";
+import { assertLoopback, GatewayClient } from "./client";
 import { PROTOCOL_VERSION, resetRequestCounter } from "./protocol";
 import { canTransitionConnectionState } from "./state-machine";
 import type { EventFrame, GatewayClientOptions } from "./types";
@@ -472,12 +472,10 @@ describe("gateway client", () => {
     socket.completeHandshake();
     await connectPromise;
 
-    expect(client.nonStringFrameCount).toBe(0);
 
     socket.triggerMessage(Buffer.from("compressed-or-binary"));
     socket.triggerMessage(new Uint8Array([1, 2, 3]));
 
-    expect(client.nonStringFrameCount).toBe(2);
     const frameWarnings = warnSpy.mock.calls.filter(
       ([msg]) =>
         typeof msg === "string" && msg.includes("non-string WebSocket frame"),
@@ -890,13 +888,6 @@ describe("gateway client", () => {
     expect(canTransitionConnectionState("error", "connected")).toBe(false);
   });
 
-  // --- verifyGatewayNonce: loopback-only enforcement (nonce is not compared) ---
-
-  it("ignores the nonce value — only the loopback gateway URL is enforced", () => {
-    expect(verifyGatewayNonce("any-nonce")).toBe(true);
-    expect(verifyGatewayNonce("")).toBe(true);
-  });
-
   // --- ws.send() error handling in call() ---
 
   it("rejects RPC when ws.send() throws on connected socket", async () => {
@@ -955,35 +946,15 @@ describe("gateway client", () => {
 
   // --- Loopback-only nonce enforcement (H2) ---
 
-  it("rejects non-loopback gateway URLs without device identity", () => {
-    expect(() =>
-      verifyGatewayNonce("abc", "wss://gateway.example.com/ws"),
-    ).toThrow(/Non-loopback/);
-  });
-
-  it("allows loopback gateway URLs", () => {
-    expect(verifyGatewayNonce("abc", "ws://localhost:18789/ws")).toBe(true);
-    expect(verifyGatewayNonce("abc", "ws://127.0.0.1:18789/ws")).toBe(true);
-    expect(verifyGatewayNonce("abc", "ws://0.0.0.0:18789/ws")).toBe(true);
-    expect(verifyGatewayNonce("abc", "ws://[::1]:18789/ws")).toBe(true);
-  });
-
-  it("allows undefined gateway URL (no check)", () => {
-    expect(verifyGatewayNonce("abc")).toBe(true);
-    expect(verifyGatewayNonce("abc", undefined)).toBe(true);
-  });
-
-  it("allows malformed gateway URL (lets WS connect fail naturally)", () => {
-    expect(verifyGatewayNonce("abc", "not-a-url")).toBe(true);
-  });
-
-  it("rejects non-loopback wss:// gateway URLs", () => {
-    expect(() =>
-      verifyGatewayNonce("abc", "wss://gateway.openclaw.ai/ws"),
-    ).toThrow(/Non-loopback/);
-    expect(() => verifyGatewayNonce("abc", "ws://192.0.2.42:18789/ws")).toThrow(
-      /Non-loopback/,
-    );
+  it("dials loopback only", () => {
+    for (const host of ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]) {
+      expect(() => assertLoopback(`ws://${host}:18789/ws`)).not.toThrow();
+    }
+    for (const url of ["wss://gateway.example.com/ws", "ws://192.0.2.42:18789/ws"]) {
+      expect(() => assertLoopback(url)).toThrow(/must be loopback/);
+    }
+    // Malformed URLs fail in the WebSocket constructor with a better message.
+    expect(() => assertLoopback("not-a-url")).not.toThrow();
   });
 
   // --- Policy + retryable error metadata (M4/M5) ---

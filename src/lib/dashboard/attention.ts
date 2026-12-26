@@ -1,0 +1,115 @@
+/**
+ * "What needs me right now?" Every known problem in one ranked list.
+ *
+ * One rule set drives both views: operators see the items, and the public
+ * status page only learns whether any `error` exists (summary.ts).
+ */
+import { usedPercent } from "./adapters";
+import { formatAge, plural } from "./format";
+import type { DashboardSnapshot } from "./snapshot";
+
+export interface AttentionItem {
+  tone: "error" | "warn";
+  /** Where the problem is: `Channel`, `Job`, `Quota`… */
+  area: string;
+  text: string;
+  detail?: string;
+}
+
+export const QUOTA_WARN_PERCENT = 80;
+const QUOTA_ERROR_PERCENT = 100;
+export const DISK_WARN_PERCENT = 90;
+const DISK_ERROR_PERCENT = 97;
+export const MEMORY_WARN_PERCENT = 95;
+
+const FAILED_RUN = /^(error|failed|failure|timeout)$/i;
+
+/** Did the job's most recent run fail? */
+export function isFailing(job: { enabled: boolean; lastStatus?: string }): boolean {
+  return job.enabled && FAILED_RUN.test(job.lastStatus ?? "");
+}
+
+export function buildAttention(s: DashboardSnapshot, now = Date.now()): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  const add = (tone: AttentionItem["tone"], area: string, text: string, detail?: string) =>
+    items.push({ tone, area, text, ...(detail ? { detail } : {}) });
+
+  if (s.connectionError) add("error", "Connection", s.connectionError.code, s.connectionError.hint);
+  for (const hint of s.scopeHints) add("warn", "Access", `${hint.method} needs ${hint.missingScopes.join(", ")}`);
+
+  if (s.health && !s.health.ok) add("error", "Gateway", "Health check is failing");
+  if (s.system?.loopDegraded) add("warn", "Gateway", "Event loop is degraded", s.system.loopReasons.join(", "));
+  if (s.health?.crashes) add("warn", "Gateway", `Crashed ${plural(s.health.crashes, "time")} recently`);
+  if (s.status?.modelRuntimeDegraded) add("warn", "Gateway", "Model runtime is degraded");
+
+  for (const channel of s.health?.channels ?? []) {
+    if (!channel.up) add("error", "Channel", `${channel.label} is down`, channel.error);
+  }
+  for (const issue of s.channels?.issues ?? []) add("warn", "Channel", `${issue.channel}: ${issue.message}`, issue.fix);
+
+  for (const agent of s.agents) if (agent.degraded) add("warn", "Agent", `${agent.name ?? agent.id} is degraded`);
+
+  for (const job of s.cronJobs) {
+    if (job.autoDisabled) {
+      add("error", "Job", `${job.name} was switched off after repeated failures`, job.lastError);
+    } else if (isFailing(job)) {
+      const streak = job.consecutiveErrors > 1 ? ` ${job.consecutiveErrors} times in a row` : "";
+      add("error", "Job", `${job.name} failed${streak}`, job.lastError);
+    } else if (job.enabled && job.deliveryError) {
+      add("warn", "Job", `${job.name} ran but was not delivered`, job.deliveryError);
+    }
+  }
+  if (s.scheduler && !s.scheduler.enabled) add("warn", "Job", "Scheduler is disabled");
+
+  const failedPlugins = new Set([...(s.status?.failedPlugins ?? []), ...(s.health?.pluginErrors ?? [])]);
+  for (const name of failedPlugins) add("error", "Plugin", `${name} failed to load`);
+  for (const name of s.status?.degradedPlugins ?? []) add("warn", "Plugin", `${name} is degraded`);
+  for (const name of s.status?.degradedSecrets ?? []) add("warn", "Secret", `${name} is degraded`);
+
+  for (const auth of s.modelAuth) {
+    if (auth.status === "expired") add("error", "Model auth", `${auth.provider} sign-in expired`);
+    if (auth.status === "expiring") {
+      add("warn", "Model auth", `${auth.provider} sign-in expires ${auth.expiresAt ? formatAge(auth.expiresAt, now) : "soon"}`);
+    }
+    if (auth.status === "missing") add("warn", "Model auth", `${auth.provider} has no credentials`);
+  }
+  for (const { server, state } of s.mcpAuth) {
+    if (state !== "authorized") add("warn", "MCP", `${server} needs sign-in`);
+  }
+  for (const quota of s.quotas) {
+    if (quota.error) add("warn", "Quota", `${quota.provider}: ${quota.error}`);
+    for (const window of quota.windows) {
+      if (window.usedPercent < QUOTA_WARN_PERCENT) continue;
+      const reset = window.resetAt ? `Resets ${formatAge(window.resetAt, now)}` : undefined;
+      add(
+        window.usedPercent >= QUOTA_ERROR_PERCENT ? "error" : "warn",
+        "Quota",
+        `${quota.provider} ${window.label} at ${Math.round(window.usedPercent)}%`,
+        reset,
+      );
+    }
+  }
+
+  const disk = usedPercent(s.system?.diskTotal, s.system?.diskFree);
+  if (disk !== undefined && disk >= DISK_WARN_PERCENT) {
+    add(disk >= DISK_ERROR_PERCENT ? "error" : "warn", "Host", `Disk is ${Math.round(disk)}% full`);
+  }
+  const memory = usedPercent(s.system?.memoryTotal, s.system?.memoryFree);
+  if (memory !== undefined && memory >= MEMORY_WARN_PERCENT) add("warn", "Host", `Memory is ${Math.round(memory)}% used`);
+  if (s.memory?.embedding === "failed") add("warn", "Memory", "Embedding provider is failing", s.memory.error);
+
+  for (const node of s.nodes) {
+    if (node.pendingApproval) add("warn", "Node", `${node.name} is waiting for approval`);
+    else if (node.updateRequired) add("warn", "Node", `${node.name} needs an update`);
+  }
+  for (const lane of s.lanes) {
+    if (lane.blockedBy) add("warn", "Queue", `${lane.lane} is blocked by ${lane.blockedBy}`, plural(lane.queued, "queued task"));
+  }
+  if (s.updateAvailable) {
+    add("warn", "Update", `OpenClaw ${s.updateAvailable.latestVersion} is available`, `Running ${s.updateAvailable.currentVersion}`);
+  }
+  if (s.reconnectCount > 0) add("warn", "Connection", `Reconnecting to the gateway (attempt ${s.reconnectCount})`);
+
+  return items.sort((a, b) => Number(b.tone === "error") - Number(a.tone === "error"));
+}
+

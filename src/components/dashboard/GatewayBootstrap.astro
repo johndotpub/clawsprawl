@@ -1,92 +1,67 @@
 ---
 /**
- * Dashboard body: one `<section>` per entry in DASHBOARD_SECTIONS, each a
- * dense grid of panels from the registry. Private panels are only rendered
- * when unlocked; locked sections show a single compact notice instead.
+ * Dashboard body: one grid per section, one article per panel, both from the
+ * registry in panels.ts. Operator panels are only rendered when unlocked.
  * Live data hydrates in the browser (bootstrap.ts).
  */
-import {
-  DASHBOARD_PANEL_DEFINITIONS,
-  PANEL_SIZE_CLASS,
-  visibleSections,
-} from '../../lib/dashboard/panel-config';
-import { EVENT_BUCKETS } from '../../lib/dashboard/renderers/shared';
+import { EVENT_GROUPS } from '../../lib/dashboard/events';
+import { PANELS, visibleSections } from '../../lib/dashboard/panels';
+import type { ClawSprawlMode } from '../../lib/auth/access';
 
 interface Props {
-  privateViewEnabled?: boolean;
-  privateConfigured?: boolean;
-  accessMode?: 'public' | 'token' | 'insecure';
+  privateViewEnabled: boolean;
+  privateConfigured: boolean;
+  accessMode: ClawSprawlMode;
 }
 
-const { privateViewEnabled = false, privateConfigured = false, accessMode = 'public' } = Astro.props;
-
-const sections = visibleSections(privateViewEnabled);
-// One notice naming what the operator view adds (not one per section).
-// Method-gated panels are left out: whether this gateway supports them is
-// only known after unlocking, so the notice never promises them.
-const lockedTitles = privateViewEnabled
-  ? []
-  : [
-      ...DASHBOARD_PANEL_DEFINITIONS.filter((panel) => panel.visibility === 'private' && !panel.requiresMethod).map((panel) => panel.title),
-      'Live activity feed',
-    ];
-const lockHint = privateConfigured
-  ? 'Use Operator login in the header to unlock.'
+const { privateViewEnabled, privateConfigured, accessMode } = Astro.props;
+// Gateway-dependent panels are left out: the notice never promises them.
+const operatorOnly = PANELS.filter((panel) => !panel.public && !panel.requires).map((panel) => panel.title.toLowerCase());
+const unlockHint = privateConfigured
+  ? 'Use Operator login in the header to unlock it.'
   : accessMode === 'public'
-    ? 'Operator view is disabled on this deployment.'
-    : 'Operator view is unavailable until token mode is configured.';
+    ? 'It is switched off on this deployment.'
+    : 'Set CLAWSPRAWL_PRIVATE_TOKEN to enable it.';
 ---
 
-<div
-  id="gateway-dashboard-root"
-  data-private-view-enabled={privateViewEnabled ? 'true' : 'false'}
-  data-private-configured={privateConfigured ? 'true' : 'false'}
-  data-access-mode={accessMode}
-  class="flex flex-col gap-8"
->
-  <div id="shutdown-banner" class="banner banner-error hidden" role="alert"><span id="shutdown-text"></span></div>
-  {privateViewEnabled && <div id="update-available-banner" class="banner banner-warn hidden" role="status"><span id="update-available-text"></span></div>}
+<div id="dashboard" data-private={String(privateViewEnabled)}>
+  <p id="shutdown-banner" class="banner" role="alert" hidden></p>
 
-  {sections.map((section) => (
-    <section id={`section-${section.id}`} aria-labelledby={`heading-${section.id}`} class="dashboard-section">
-      <h2 id={`heading-${section.id}`} class="section-title">{section.title}</h2>
+  {visibleSections(privateViewEnabled).map((section) => (
+    <section id={section.id} aria-labelledby={`${section.id}-title`}>
+      <h2 id={`${section.id}-title`} class="section-title">{section.title}</h2>
       <div class="panel-grid">
         {section.panels.map((panel) => (
-          <article class={`terminal-panel ${PANEL_SIZE_CLASS[panel.size]}`} data-panel={panel.key}>
-            <h3 class="panel-title">{panel.title}</h3>
-            <ul id={panel.id} class="data-list" aria-busy="true"></ul>
+          <article class={`panel panel-${panel.size}`} data-panel={panel.id}>
+            <h3 id={`panel-${panel.id}-title`}>{panel.title}</h3>
+            {panel.id === 'feed' && (
+              <details class="filters">
+                <summary>Filter events</summary>
+                <fieldset id="event-filters">
+                  <legend class="sr-only">Show events</legend>
+                  {EVENT_GROUPS.map((group) => (
+                    <label><input type="checkbox" value={group.id} checked={group.on} /> {group.label}</label>
+                  ))}
+                </fieldset>
+              </details>
+            )}
+            <div id={`panel-${panel.id}`} class="panel-body" role="region" aria-labelledby={`panel-${panel.id}-title`} tabindex="0"></div>
           </article>
         ))}
-
-        {section.hasFeed && (
-          <article class={`terminal-panel ${PANEL_SIZE_CLASS.lg}`}>
-            <h3 class="panel-title">Live Activity</h3>
-            <fieldset class="mt-3">
-              <legend class="text-xs text-terminal-muted">Show events</legend>
-              <div id="gateway-event-filters" class="mt-2 flex flex-wrap gap-2 text-xs">
-                {EVENT_BUCKETS.map((bucket) => (
-                  <label class="filter-chip"><input type="checkbox" value={bucket} checked /> {bucket}</label>
-                ))}
-              </div>
-            </fieldset>
-            <ul id="gateway-event-list" class="data-list scroll-list" tabindex="0" aria-label="Live activity events"></ul>
-          </article>
-        )}
-
       </div>
     </section>
   ))}
 
-  {lockedTitles.length > 0 && (
-    <aside class="terminal-panel locked-panel" aria-label="Operator view">
-      <p class="text-sm text-terminal-text"><span aria-hidden="true">🔒</span> The operator view adds: {lockedTitles.join(', ')}.</p>
-      <p class="mt-1 text-xs text-terminal-muted">{lockHint}</p>
+  {!privateViewEnabled && (
+    <aside class="panel operator-notice" aria-label="Operator view">
+      <p>Operators also see: {operatorOnly.join(", ")}.</p>
+      <p class="dim">{unlockHint}</p>
     </aside>
   )}
 </div>
 
 <script>
-  import { initGatewayDashboard } from '../../lib/dashboard/bootstrap';
+  import { initDashboard } from '../../lib/dashboard/bootstrap';
 
-  initGatewayDashboard();
+  initDashboard();
 </script>
