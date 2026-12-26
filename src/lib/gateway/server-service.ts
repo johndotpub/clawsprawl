@@ -60,7 +60,7 @@ export const SLOW_READS: ReadRpc[] = [
 ];
 
 /** Keepalives and streaming output: no reason to re-read state. */
-const NO_REFRESH = /^(tick$|health$|heartbeat$|chat$|agent$|model-run-output$|terminal\.|session\.(typing|narration|reaction)$|talk\.|ui\.command$|plugins\.install\.progress$)/;
+const NO_REFRESH = /^(tick$|heartbeat$|chat$|agent$|model-run-output$|terminal\.|session\.(typing|narration|reaction)$|talk\.|ui\.command$|plugins\.install\.progress$)/;
 
 export const SERVICE_CONFIG = {
   /** Reconciliation interval for every read. Events drive the fast ones in between. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sampleState } from "../../../tests/support/snapshot";
 import { EVENT_GROUPS, eventGroup, describeEvent } from "./events";
 import { formatAge, formatBytes, formatCount, formatDuration, plural } from "./format";
-import { badge, html, meter, table } from "./html";
+import { badge, html, meter, share, table } from "./html";
 import { PANELS, visiblePanels, visibleSections } from "./panels";
 import * as r from "./renderers";
 import { initialState } from "./store";
@@ -21,6 +21,10 @@ describe("html", () => {
     const out = table("T", [{ label: "N", hint: "num" }], Array.from({ length: 5 }, (_, i) => [i]), 3);
     expect(text(out)).toContain("and 2 more");
     expect(out.toString().match(/<td/g)).toHaveLength(3);
+  });
+
+  it("shows a share of nothing as 0%", () => {
+    expect(share("exec", 0, 0, "0").toString()).toContain("width:0.0%");
   });
 
   it("clamps meters and changes tone near the limit", () => {

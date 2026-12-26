@@ -69,7 +69,8 @@ ${extra > 0 && empty(`and ${extra} more`)}`;
 }
 
 /** One entry of a ranked list: its part of the whole, with no good or bad. */
-export function share(name: string, percent: number, detail: string): Html {
+export function share(name: string, value: number, total: number, detail: string): Html {
+  const percent = total > 0 ? (value / total) * 100 : 0;
   return html`<div class="meter"><div class="meter-head"><span>${name}</span><span>${Math.round(percent)}% <span class="dim">${detail}</span></span></div>
 <div class="meter-track" aria-hidden="true"><div style="width:${percent.toFixed(1)}%"></div></div></div>`;
 }

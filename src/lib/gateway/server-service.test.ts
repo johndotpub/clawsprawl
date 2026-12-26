@@ -93,6 +93,9 @@ describe("GatewayServerService against a live socket", () => {
     gateway!.emit({ event: "cron", payload: {} });
     gateway!.emit({ event: "cron", payload: {} });
     await eventually(() => expect(updated).toHaveBeenCalledTimes(1));
+    // The gateway sends this only when its health changed, e.g. a channel went down.
+    gateway!.emit({ event: "health", payload: {} });
+    await eventually(() => expect(updated).toHaveBeenCalledTimes(2));
   });
 
   it("explains a refused scope and survives a failing method", async () => {

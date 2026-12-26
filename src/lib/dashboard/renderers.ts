@@ -258,11 +258,11 @@ export function breakdown(state: DashboardState): Html {
   const agentName = new Map(state.agents.map((agent) => [agent.id, agent.name ?? agent.id]));
   const shares = (title: string, list: UsageShare[]) => {
     const total = list.reduce((sum, item) => sum + item.tokens, 0);
-    return html`<section><h4>${title}</h4>${list.slice(0, 5).map((item) => share(item.name, (item.tokens / total) * 100, `${formatCount(item.tokens)} · $${item.cost.toFixed(2)}`))}</section>`;
+    return html`<section><h4>${title}</h4>${list.slice(0, 5).map((item) => share(item.name, item.tokens, total, `${formatCount(item.tokens)} · $${item.cost.toFixed(2)}`))}</section>`;
   };
   const calls = data.tools.reduce((sum, tool) => sum + tool.calls, 0);
   return html`<div class="columns">${shares("By model", data.models)}${shares("By agent", data.agents.map((item) => ({ ...item, name: agentName.get(item.name) ?? item.name })))}
-${data.tools.length > 0 && html`<section><h4>Tool calls</h4>${data.tools.slice(0, 5).map((tool) => share(tool.name, (tool.calls / calls) * 100, formatCount(tool.calls)))}</section>`}</div>`;
+${data.tools.length > 0 && html`<section><h4>Tool calls</h4>${data.tools.slice(0, 5).map((tool) => share(tool.name, tool.calls, calls, formatCount(tool.calls)))}</section>`}</div>`;
 }
 
 const AUTH_TONE: Record<string, Tone> = { ok: "ok", static: "ok", expiring: "warn", expired: "error", missing: "warn" };
