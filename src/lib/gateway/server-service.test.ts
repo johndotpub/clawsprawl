@@ -68,8 +68,13 @@ describe("GatewayServerService against a live socket", () => {
     const s = await connect();
     gateway!.emit({ event: "shutdown", payload: { reason: "update", restartExpectedMs: 9000 } });
     await eventually(() => expect(s.getSnapshot().shutdown).toEqual({ reason: "update", restartExpectedMs: 9000 }));
+    // Let the refresh those events caused pass, so only the tick can notify.
+    await new Promise((resolve) => setTimeout(resolve, SERVICE_CONFIG.EVENT_DEBOUNCE_MS + 400));
+    const updated = vi.fn();
+    s.onSnapshotUpdated(updated);
     gateway!.emit({ event: "tick" });
     await eventually(() => expect(s.getSnapshot().shutdown).toBeNull());
+    expect(updated).toHaveBeenCalledTimes(1);
     gateway!.emit({ event: "update.available", payload: { updateAvailable: { currentVersion: "1", latestVersion: "2", channel: "stable" } } });
     await eventually(() => expect(s.getSnapshot().updateAvailable?.latestVersion).toBe("2"));
     gateway!.emit({ event: "update.available", payload: { updateAvailable: null } });

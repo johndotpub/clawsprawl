@@ -317,7 +317,9 @@ export class GatewayServerService {
       case "health":
       case "tick":
         // Still talking to us, so any announced shutdown is over.
+        if (!this.cache.shutdown) break;
         this.cache.shutdown = null;
+        emit(this.snapshotListeners);
         break;
       case "sessions.changed":
         this.applySessionActivity(data);
