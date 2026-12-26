@@ -378,7 +378,11 @@ export class GatewayServerService {
 
   /** Run one read into the cache. Resolves `false` when it produced no data. */
   private async read({ method, field, normalize: toRows, params, unlisted }: ReadRpc): Promise<boolean> {
-    if (!unlisted && !this.cache.availableMethods.includes(method)) return false;
+    if (!unlisted && !this.cache.availableMethods.includes(method)) {
+      // Also after a reconnect: never keep rows from a gateway that had it.
+      Object.assign(this.cache, { [field]: emptySnapshot()[field] });
+      return false;
+    }
     try {
       const value = toRows(await this.client.call(method, params));
       // `undefined` means "not ready yet": keep what we have.

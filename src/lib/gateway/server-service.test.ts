@@ -126,6 +126,16 @@ describe("GatewayServerService against a live socket", () => {
     expect(service!.getSnapshot()).toMatchObject({ stale: true, lastSuccessfulSnapshotAt: null });
   });
 
+  it("drops rows the gateway can no longer serve after a reconnect", async () => {
+    const overrides: Record<string, unknown> = {};
+    const s = await connect(overrides);
+    expect(s.getSnapshot().nodes).not.toEqual([]);
+    overrides["node.list"] = undefined; // reconnects as a gateway without this method
+    gateway!.drop();
+    await eventually(() => expect(s.getSnapshot()).toMatchObject({ stale: false, nodes: [] }));
+    expect(s.getSnapshot().agents).toHaveLength(4);
+  }, 10_000);
+
   it("reports how to approve an unpaired device, and shares one attempt", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const s = await connect({ connect: { code: "NOT_PAIRED", message: "pairing required", details: { code: "PAIRING_REQUIRED", requestId: "req-1" } } });

@@ -4,6 +4,9 @@
  *
  *   node tests/support/mock-gateway.mjs [port]
  *
+ * `overrides` replaces replies by method: a payload, `{ refuse }`, `{ hang }`,
+ * or `undefined` for a method this gateway does not have.
+ *
  * Used by the e2e suite and `npm run demo`. Test control over HTTP:
  *   POST /emit   {"event": "...", "payload": {...}}   broadcast an event
  *   POST /drop                                         close every connection
@@ -42,7 +45,7 @@ export function startMockGateway({ port = 0, overrides = {} } = {}) {
         if (overrides.connect) return refuse(id, overrides.connect);
         reply(id, {
           type: 'hello-ok', protocol: 4, server: { version: VERSION, connId: 'mock' },
-          features: { methods: Object.keys(data), events: [] }, auth: { role: 'operator', scopes: ['operator.read'] },
+          features: { methods: Object.keys(data).filter((key) => data[key] !== undefined), events: [] }, auth: { role: 'operator', scopes: ['operator.read'] },
           snapshot: { health: data.health, presence: [], uptimeMs: 1, stateVersion: { presence: 1, health: 1 } },
           policy: { maxPayload: 1e7, maxBufferedBytes: 1e7, tickIntervalMs: 30_000 },
         });
