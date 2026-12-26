@@ -178,7 +178,7 @@ describe("operator panels", () => {
     expect(text(r.sessions(state))).toMatch(/waiting on subagents.*timed out after 600s/);
     expect(text(r.breakdown(state))).toContain("Incident: email channel 24% $14.20 · 26M");
     expect(text(r.backups(state))).toMatch(/workspace git ● ok 5h ago 50 MB 24h in 18h/);
-    expect(text(r.host(state))).toMatch(/Load trend 5h 36m.*Disk trend/);
+    expect(text(r.host(state))).toMatch(/Load trend 5h.*Disk trend 5h/);
   });
 
   it("show queue states", () => {

@@ -683,6 +683,13 @@ h4 {
 
 /* ---- Wall view (/?wall) ------------------------------------------------ */
 
+/* Zoom also scales viewport heights, which would push the page past the screen. */
+.wall,
+.wall > .min-h-screen {
+  height: auto;
+  min-height: 0;
+}
+
 @media (min-width: 1024px) {
   /* Agents beside the problems and channels, not below them. */
   .wall [data-private="true"] [data-panel="agents"] {
