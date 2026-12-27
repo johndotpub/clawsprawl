@@ -1,1324 +1,203 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DashboardState } from "./store";
-import {
-  escapeHtml,
-  eventBucket,
-  formatAge,
-  formatContextWindow,
-  renderAuditTimelineRows,
-  renderChannelsStatusRows,
-  renderCronRows,
-  renderCronSchedulerRows,
-  renderEventRows,
-  renderHealthRows,
-  renderMemoryStatusRows,
-  renderModelRows,
-  renderNodeFleetRows,
-  renderPresenceRows,
-  renderSessionRows,
-  renderSkeletonRows,
-  renderSkillsRows,
-  renderSkillProposalRows,
-  renderStatusRows,
-  renderToolCatalogRows,
-  renderUsageCostRows,
-  renderUsageTimeseriesRows,
-} from "./renderers";
-import {
-  normalizeAuditTimeline,
-  normalizeNodeFleet,
-  normalizeSkillProposals,
-  normalizeUsageTimeseries,
-} from "./adapters";
-import { SESSION_DISPLAY_LIMIT, badge, extractTimestamp } from "./renderers/shared";
+import { describe, expect, it } from "vitest";
+import { sampleState } from "../../../tests/support/snapshot";
+import { EVENT_GROUPS, eventGroup, describeEvent } from "./events";
+import { formatAge, formatBytes, formatCount, formatDuration, plural } from "./format";
+import { badge, html, meter, share, table } from "./html";
+import { PANELS, visiblePanels, visibleSections } from "./panels";
+import * as r from "./renderers";
+import { initialState } from "./store";
 
-const baseState: DashboardState = {
-  connectionState: "connected",
-  lastUpdatedAt: "2026-04-04T00:00:00.000Z",
-  lastSuccessfulSnapshotAt: "2026-04-04T00:00:00.000Z",
-  stale: false,
-  reconnectCount: 0,
-  errorCount: 0,
-  status: null,
-  health: null,
-  presence: [],
-  agents: [],
-  sessions: [],
-  cronJobs: [],
-  cronRuns: [],
-  models: [],
-  events: [],
-  usageCost: null,
-  usageStatus: null,
-  toolsCatalog: null,
-  skillsStatus: null,
-  channelsStatus: null,
-  cronScheduler: null,
-  memoryStatus: null,
-  updateAvailable: null,
-  shutdown: null,
-  gatewayCapabilities: [],
-  scopeHints: [],
-  activeRunIds: [],
-  usageTimeseries: null,
-  nodeFleet: null,
-  auditTimeline: null,
-  skillProposals: null,
-  summary: null,
-  availableMethods: [],
-};
+/** Visible text: tags become spaces, whitespace collapses. */
+const text = (value: { toString(): string }) => value.toString().replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-describe("dashboard renderers", () => {
-
-  it("maps known events to filter buckets", () => {
-    expect(eventBucket("cron")).toBe("cron");
-    // OpenClaw 2026.9.5 to 2026.11.10 events no longer fall into "other"
-    expect(eventBucket("cron.inventory.changed")).toBe("cron");
-    expect(eventBucket("models.snapshot")).toBe("config");
-    expect(eventBucket("plugins.changed")).toBe("config");
-    expect(eventBucket("agent.identity.changed")).toBe("config");
-    expect(eventBucket("gateway.suspension")).toBe("shutdown");
-    expect(eventBucket("socket.drain")).toBe("session");
-    expect(eventBucket("sessions.processes.changed")).toBe("session");
-    expect(eventBucket("progressCard.changed")).toBe("session");
-    expect(eventBucket("board.card.moved")).toBe("session");
-    expect(eventBucket("session.message")).toBe("message");
-    expect(eventBucket("session.tool")).toBe("tool");
-    expect(eventBucket("exec.approval.requested")).toBe("permission");
-    expect(eventBucket("unknown.event")).toBe("other");
+describe("html", () => {
+  it("escapes interpolations, keeps nested Html, drops empty values", () => {
+    const evil = `<img src=x onerror="alert('1')">&`;
+    expect(html`<b>${evil}</b>`.toString()).toBe("<b>&lt;img src=x onerror=&quot;alert(&#39;1&#39;)&quot;&gt;&amp;</b>");
+    expect(html`${[html`<i>1</i>`, "<", 0]}${false}${null}${undefined}`.toString()).toBe("<i>1</i>&lt;0");
   });
 
-  it("buckets OpenClaw v4 config/catalog invalidation events", () => {
-    expect(eventBucket("config.changed")).toBe("config");
-    expect(eventBucket("skills.changed")).toBe("config");
+  it("caps tables and says what was left out", () => {
+    const out = table("T", [{ label: "N", hint: "num" }], Array.from({ length: 5 }, (_, i) => [i]), 3);
+    expect(text(out)).toContain("and 2 more");
+    expect(out.toString().match(/<td/g)).toHaveLength(3);
   });
 
-  it("buckets node presence broadcast + activity events", () => {
-    expect(eventBucket("node.presence")).toBe("presence");
-    expect(eventBucket("node.presence.activity")).toBe("presence");
-    expect(eventBucket("node.presence.alive")).toBe("presence");
+  it("shows a share of nothing as 0%", () => {
+    expect(share("exec", 0, 0, "0").toString()).toContain("width:0.0%");
   });
 
-  it("buckets session approval, observer, and operator terminal events", () => {
-    expect(eventBucket("session.approval")).toBe("permission");
-    expect(eventBucket("session.observer")).toBe("session");
-    expect(eventBucket("terminal.data")).toBe("node");
-    expect(eventBucket("terminal.exit")).toBe("node");
+  it("clamps meters and changes tone near the limit", () => {
+    expect(meter("m", 140).toString()).toContain('aria-valuenow="100"');
+    expect(meter("m", 85).toString()).toContain("status-warn");
+    expect(meter("m", 85, undefined, 90).toString()).toContain("status-ok");
+    expect(badge("error", "x").toString()).toContain("■");
   });
+});
 
-  it("renders expected number of skeleton rows", () => {
-    const rows = renderSkeletonRows(4);
-    expect(rows.match(/skeleton-row/g)?.length).toBe(4);
+describe("format", () => {
+  it("formats durations, ages, counts and sizes", () => {
+    expect([250, 45_000, 300_000, 3 * 3_600_000, 72 * 3_600_000].map(formatDuration)).toEqual(["250ms", "45s", "5m", "3h", "3d"]);
+    expect([formatAge(0, 60_000), formatAge(60_000, 0), formatAge(500, 0)]).toEqual(["1m ago", "in 1m", "just now"]);
+    expect([999, 1000, 1500, 2_000_000, 3.2e9].map(formatCount)).toEqual(["999", "1k", "1.5k", "2M", "3.2B"]);
+    expect([5e8, 8.4e9, 2e12].map(formatBytes)).toEqual(["500 MB", "8.4 GB", "2.0 TB"]);
+    expect([plural(1, "job"), plural(2, "job")]).toEqual(["1 job", "2 jobs"]);
   });
+});
 
-  it("filters event rows by selected buckets", () => {
-    const state = {
-      ...baseState,
-      events: [
-        { type: "event" as const, event: "heartbeat", payload: { ok: true } },
-        {
-          type: "event" as const,
-          event: "cron",
-          payload: { status: "error", detail: "failed" },
-        },
-      ],
-    } as DashboardState;
-
-    const filteredRows = renderEventRows(state, new Set(["cron", "other"]));
-
-    expect(filteredRows).toContain("cron");
-    expect(filteredRows).not.toContain("heartbeat");
-  });
-
-
-
-
-  it("renders cron rows with error details when present", () => {
-    const state = {
-      ...baseState,
-      cronJobs: [
-        {
-          name: "daily",
-          id: "daily",
-          schedule: { kind: "cron", expr: "daily 12:00" },
-          enabled: true,
-        },
-      ],
-      cronRuns: [
-        { jobId: "daily", status: "error", error: "Unknown Channel", ts: 1 },
-      ],
-    };
-
-    const html = renderCronRows(state as unknown as DashboardState);
-    expect(html).toContain("daily");
-    expect(html).toContain("Unknown Channel");
-    expect(html).toContain("status-error");
-  });
-
-  it("renders cron rows with string schedule for backwards compat", () => {
-    const state = {
-      ...baseState,
-      cronJobs: [
-        {
-          name: "nightly",
-          id: "nightly",
-          schedule: "0 0 * * *",
-          enabled: true,
-        },
-      ],
-    };
-
-    const html = renderCronRows(state as unknown as DashboardState);
-    expect(html).toContain("nightly");
-    expect(html).toContain("0 0 * * *");
-  });
-
-
-  // --- Empty state fallback tests ---
-
-
-  it("renders empty-state message when cron jobs list is empty", () => {
-    const html = renderCronRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No cron data loaded.");
-  });
-
-
-  it("renders empty-state message when events list is empty", () => {
-    const html = renderEventRows(
-      baseState as unknown as DashboardState,
-      new Set(["heartbeat", "cron", "other"]),
-    );
-    expect(html).toContain("No live events yet.");
-  });
-
-  // --- escapeHtml edge cases ---
-
-  it("escapes ampersands", () => {
-    expect(escapeHtml("a&b")).toBe("a&amp;b");
-  });
-
-  it("escapes angle brackets", () => {
-    expect(escapeHtml('<script>alert("xss")</script>')).toBe(
-      "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;",
-    );
-  });
-
-  it("escapes single and double quotes", () => {
-    expect(escapeHtml('it\'s "fine"')).toBe("it&#39;s &quot;fine&quot;");
-  });
-
-  it("converts non-string values to their string representation", () => {
-    expect(escapeHtml(42)).toBe("42");
-    expect(escapeHtml(null)).toBe("null");
-    expect(escapeHtml(undefined)).toBe("undefined");
-    expect(escapeHtml(true)).toBe("true");
-  });
-
-  it("handles strings with multiple entities combined", () => {
-    expect(escapeHtml('<a href="x">&</a>')).toBe(
-      "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;",
-    );
-  });
-
-  it("returns empty string when given empty string", () => {
-    expect(escapeHtml("")).toBe("");
-  });
-
-  // --- connectionClass completeness ---
-
-
-  // --- eventBucket completeness ---
-
-  it("maps all known event names to their buckets", () => {
-    expect(eventBucket("heartbeat")).toBe("heartbeat");
-    expect(eventBucket("tick")).toBe("heartbeat");
-    expect(eventBucket("health")).toBe("health");
-    expect(eventBucket("presence")).toBe("presence");
-    // Gateway event names → filter buckets
-    expect(eventBucket("session.tool")).toBe("tool");
-    expect(eventBucket("exec.approval.requested")).toBe("permission");
-    expect(eventBucket("exec.approval.resolved")).toBe("permission");
-    expect(eventBucket("plugin.approval.requested")).toBe("permission");
-    expect(eventBucket("plugin.approval.resolved")).toBe("permission");
-    expect(eventBucket("file.edited")).toBe("file");
-    expect(eventBucket("file.watcher.updated")).toBe("file");
-    expect(eventBucket("message.updated")).toBe("message");
-    expect(eventBucket("message.part.updated")).toBe("message");
-    expect(eventBucket("session.message")).toBe("message");
-    expect(eventBucket("session.created")).toBe("session");
-    expect(eventBucket("session.status")).toBe("session");
-    expect(eventBucket("session.idle")).toBe("session");
-    // Uncategorized falls through to 'other'
-    expect(eventBucket("server.connected")).toBe("other");
-    expect(eventBucket("installation.updated")).toBe("other");
-    expect(eventBucket("todo.updated")).toBe("other");
-    expect(eventBucket("tui.toast.show")).toBe("other");
-  });
-
-  // Comprehensive event-bucket coverage for all 31 gateway event types
+describe("events", () => {
   it.each([
-    // Unrestricted / transport
-    ["connect.challenge", "handshake"],
-    ["tick", "heartbeat"],
-    ["heartbeat", "heartbeat"],
-    ["health", "health"],
-    ["presence", "presence"],
-    ["node.presence.alive", "presence"],
-    ["shutdown", "shutdown"],
-    ["update.available", "update"],
-    ["payload.large", "payload"],
-    // operator.read
-    ["cron", "cron"],
-    ["sessions.changed", "session"],
-    ["session.message", "message"],
-    ["session.operation", "session"],
-    ["session.tool", "tool"],
-    ["agent", "agent"],
-    ["chat", "message"],
-    ["chat.send_timing", "latency"],
-    ["chat.side_result", "message"],
-    ["talk.event", "voice"],
-    ["voicewake.changed", "config"],
-    ["voicewake.routing.changed", "config"],
-    // operator.approvals
-    ["exec.approval.requested", "permission"],
-    ["exec.approval.resolved", "permission"],
-    ["plugin.approval.requested", "permission"],
-    ["plugin.approval.resolved", "permission"],
-    // operator.pairing
-    ["node.pair.requested", "pairing"],
-    ["node.pair.resolved", "pairing"],
-    ["device.pair.requested", "pairing"],
-    ["device.pair.resolved", "pairing"],
-    // other broadcasts
-    ["node.invoke.request", "node"],
-    ["talk.mode", "voice"],
-    // fallback session.*
-    ["session.created", "session"],
-    ["session.status", "session"],
-    ["session.idle", "session"],
-    // unknown
-    ["unknown.event", "other"],
-    ["", "other"],
-  ] as const)('buckets event "%s" as "%s"', (eventName, expectedBucket) => {
-    expect(eventBucket(eventName)).toBe(expectedBucket);
+    ["exec.approval.requested", "approvals"], ["session.approval", "approvals"], ["question.requested", "approvals"], ["session.tool", "tools"], ["session.message", "messages"],
+    ["chat", "messages"], ["sessions.changed", "sessions"], ["agent", "agents"], ["agent.identity.changed", "agents"], ["cron.inventory.changed", "jobs"], ["node.hostStats", "nodes"],
+    ["device.pair.changed", "nodes"], ["plugins.changed", "config"], ["update.run.changed", "gateway"], ["tick", "keepalive"], ["brand.new", "other"],
+  ])("groups %s under %s", (name, group) => expect(eventGroup(name)).toBe(group));
+
+  it("starts with keepalive traffic hidden", () => {
+    expect(EVENT_GROUPS.filter((group) => !group.on).map((group) => group.id)).toEqual(["keepalive"]);
   });
 
-  // --- formatAge (deterministic via fake timers to avoid wall-clock flakiness) ---
-
-  describe("formatAge", () => {
-    beforeEach(() => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date(1_700_000_000_000));
-    });
-    afterEach(() => {
-      vi.useRealTimers();
-    });
-
-    it("formats ages correctly for various time ranges", () => {
-      const now = Date.now();
-      expect(formatAge(now - 5_000)).toBe("5s ago");
-      expect(formatAge(now - 120_000)).toBe("2m ago");
-      expect(formatAge(now - 3_600_000)).toBe("1h ago");
-      expect(formatAge(now - 86_400_000)).toBe("1d ago");
-      expect(formatAge(now - 172_800_000)).toBe("2d ago");
-    });
-
-    it('returns "in Ns" for future timestamps', () => {
-      expect(formatAge(Date.now() + 10_500)).toBe("in 10s");
-    });
-
-    it('formats zero seconds as "0s ago"', () => {
-      expect(formatAge(Date.now())).toBe("0s ago");
-    });
+  it("describes payloads by their scalar fields", () => {
+    expect(describeEvent({ tool: "exec", nested: {}, jobId: "y".repeat(80), durationMs: 5 })).toBe(`tool exec · jobId ${"y".repeat(60)}… · durationMs 5`);
+    expect(describeEvent(undefined)).toBe("");
   });
 
-  // --- extractTimestamp ---
+  it("never shows message text, prompts or paths", () => {
+    expect(describeEvent({ text: "hi", message: "hi", prompt: "hi", deltaText: "hi", path: "/x", dbPath: "/x", error: "hi", command: "ls" })).toBe("");
+  });
+});
 
-  it("extractTimestamp prefers payload.ts over the receive time", () => {
-    const gatewayTs = new Date(2026, 0, 1, 9, 15, 0).getTime();
-    const receivedAt = new Date(2026, 0, 1, 18, 45, 0).getTime();
-    expect(extractTimestamp({ ts: gatewayTs }, receivedAt)).toBe(new Date(gatewayTs).toLocaleTimeString());
+describe("panels", () => {
+  it("have unique ids and never publish an operator panel", () => {
+    expect(new Set(PANELS.map((panel) => panel.id)).size).toBe(PANELS.length);
+    expect(visiblePanels(false).map((panel) => panel.id)).toEqual(["gateway", "channels", "agents", "jobs", "usage"]);
+    expect(visibleSections(false)).toHaveLength(1);
+    expect(visiblePanels(true, true).map((panel) => panel.id)).toEqual(["attention", "channels", "agents"]);
+    expect(visiblePanels(false, true).map((panel) => panel.id)).toEqual(["channels", "agents"]);
+    expect(visibleSections(true).flatMap((section) => section.panels)).toHaveLength(PANELS.length);
   });
 
-  it("extractTimestamp falls back to the receive time when ts is absent", () => {
-    const receivedAt = new Date(2026, 0, 1, 18, 45, 0).getTime();
-    expect(extractTimestamp({}, receivedAt)).toBe(new Date(receivedAt).toLocaleTimeString());
+  it("each render before, with and without data", () => {
+    const loadedEmpty = { ...initialState(), lastSuccessfulSnapshotAt: new Date().toISOString() };
+    for (const panel of PANELS) {
+      for (const state of [initialState(), loadedEmpty, sampleState()]) {
+        expect(text(panel.render(state, true)), panel.id).not.toMatch(/undefined|NaN|\[object/);
+        expect(text(panel.render(state, false)).length, panel.id).toBeGreaterThan(0);
+      }
+    }
   });
 
-  it('extractTimestamp returns "now" when neither is available', () => {
-    expect(extractTimestamp({ ts: "not-a-number" })).toBe("now");
+  it("escape hostile gateway text everywhere", () => {
+    const evil = "<script>alert(1)</script>";
+    const poison = (value: unknown): unknown =>
+      typeof value === "string" ? evil : Array.isArray(value) ? value.map(poison) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, poison(v)])) : value;
+    const clean = sampleState();
+    const state = { ...clean, ...(poison(clean) as object), lastSuccessfulSnapshotAt: clean.lastSuccessfulSnapshotAt, summary: { ...(poison(clean.summary) as object), status: "ok" }, memory: clean.memory, events: [{ event: evil, detail: evil, seq: 1, receivedAt: 1 }] } as typeof clean;
+    for (const panel of PANELS) expect(panel.render(state, true).toString(), panel.id).not.toContain("<script");
+  });
+});
+
+describe("public rendering", () => {
+  it("reads nothing but the summary", () => {
+    const full = sampleState();
+    const { summary, lastSuccessfulSnapshotAt } = full;
+    const publicState = { ...initialState(), summary, lastSuccessfulSnapshotAt, connectionState: "connected" as const };
+    for (const panel of visiblePanels(false)) {
+      expect(panel.render(full, false).toString(), panel.id).toBe(panel.render(publicState, false).toString());
+    }
+  });
+});
+
+describe("header", () => {
+  it("summarizes the fleet", () => {
+    const state = sampleState();
+    expect(r.fleetStatus(state)).toEqual(["warn", "degraded"]);
+    expect(r.kpis(state)).toEqual({ agents: "2/4 busy", channels: "2/3 up", jobs: "4/5 healthy", updated: "just now" });
+    expect(r.announce(state)).toBe("Fleet degraded. Channels 2/3 up. Jobs 4/5 healthy.");
   });
 
-  // --- badge / formatAge regressions ---
-
-  it("badge escapes gateway-supplied text", () => {
-    const html = badge("warn", '<img src=x onerror=alert(1)>');
-    expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+  it("puts trouble in the tab title", () => {
+    expect(r.tabTitle(sampleState(), "Lab")).toBe("(2) degraded · Lab");
+    expect(r.tabTitle({ ...sampleState(), summary: { ...sampleState().summary!, status: "ok" } }, "Lab")).toBe("Lab");
+    expect(r.tabTitle(initialState(), "Lab")).toBe("Lab");
   });
 
-  it("formatAge renders past, future, and skew", () => {
-    const now = Date.now();
-    expect(formatAge(now - 5 * 60_000)).toBe("5m ago");
-    expect(formatAge(now + 32 * 60_000 + 500)).toBe("in 32m");
-    expect(formatAge(now + 2 * 3_600_000 + 500)).toBe("in 2h");
-    expect(formatAge(now + 300)).toBe("just now");
+  it("says stale once the browser loses the data, but keeps offline", () => {
+    expect(r.fleetStatus({ ...sampleState(), connectionState: "error" })[1]).toBe("stale");
+    const down = sampleState();
+    expect(r.fleetStatus({ ...down, stale: true, summary: { ...down.summary!, status: "down" } })[1]).toBe("offline");
   });
 
-  // --- formatContextWindow ---
+  it("waits quietly before the first snapshot", () => {
+    expect(r.kpis(initialState())).toEqual({ agents: "–", channels: "–", jobs: "–", updated: "–" });
+    expect(r.announce(initialState())).toBe("Waiting for gateway data.");
+  });
+});
 
-  it("formats context window sizes compactly", () => {
-    expect(formatContextWindow(256000)).toBe("256k");
-    expect(formatContextWindow(128000)).toBe("128k");
-    expect(formatContextWindow(1000000)).toBe("1M");
-    expect(formatContextWindow(2500000)).toBe("2.5M");
-    expect(formatContextWindow(4096)).toBe("4.1k");
-    expect(formatContextWindow(500)).toBe("500");
-    expect(formatContextWindow(0)).toBe("n/a");
-    expect(formatContextWindow(undefined)).toBe("n/a");
+describe("operator panels", () => {
+  const state = sampleState();
+
+  it("order sessions by running, then recency, with context use", () => {
+    const out = text(r.sessions(state));
+    expect(out.indexOf("Incident: email channel")).toBeLessThan(out.indexOf("Main session"));
+    expect(out).toContain("62% of 200k");
+    expect(out).toContain("failed");
+    expect(text(r.sessions({ ...state, sessions: [{ key: "k", agentId: "a", title: "T", totalTokens: 1200 }] }))).toContain("1.2k");
   });
 
-  // --- renderSessionRows ---
-
-  it("renders session rows with display name, agent, kind, and channel", () => {
-    const state = {
-      ...baseState,
-      sessions: [
-        {
-          key: "agent:ceo:main",
-          agentId: "ceo",
-          displayName: "CEO Main",
-          kind: "persistent",
-          channel: "discord",
-          updatedAt: Date.now() - 60_000,
-          status: "running",
-        },
-        {
-          key: "agent:ops:deploy",
-          agentId: "ops",
-          displayName: "Ops Deploy",
-          kind: "ephemeral",
-        },
-      ],
-    };
-
-    const html = renderSessionRows(state as unknown as DashboardState);
-    expect(html).toContain("CEO Main");
-    expect(html).toContain("ceo");
-    expect(html).toContain("persistent");
-    expect(html).toContain("discord");
-    expect(html).toContain("running");
-    expect(html).toContain("Ops Deploy");
-    expect(html).toContain("ops");
+  it("order jobs failing first and disabled last", () => {
+    const out = text(r.jobs(state, true));
+    const order = ["mail-digest", "heartbeat", "backup-verify", "old-report"].map((name) => out.indexOf(name));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(out).toContain("failed ×3");
+    expect(out).toContain("not run yet");
   });
 
-  it("renders non-running session status as muted badge", () => {
-    const state = {
-      ...baseState,
-      sessions: [
-        {
-          key: "agent:ceo:old",
-          agentId: "ceo",
-          displayName: "Old Session",
-          status: "idle",
-        },
-        {
-          key: "agent:ops:done",
-          agentId: "ops",
-          displayName: "Done Session",
-          status: "closed",
-        },
-      ],
-    };
-
-    const html = renderSessionRows(state as unknown as DashboardState);
-    expect(html).toContain("idle");
-    expect(html).toContain("closed");
-    expect(html).toContain("status-muted");
+  it("show usage with a cost, and say so when there is none", () => {
+    expect(text(r.usage(state, true))).toMatch(/155\.3M tokens in the last 30 days · \$59\.01/);
+    expect(text(r.usage(state, false))).not.toContain("$");
+    expect(text(r.usage({ ...state, usage: { days: [], cost: 0 } }, true))).toBe("No usage recorded.");
   });
 
-  it("renders empty-state message when sessions list is empty", () => {
-    const html = renderSessionRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No sessions loaded.");
+  it("never say all clear without fresh data", () => {
+    const clear = { ...initialState(), lastSuccessfulSnapshotAt: new Date().toISOString() };
+    expect(text(r.attention({ ...clear, connectionState: "connected" }))).toContain("all clear");
+    expect(text(r.attention({ ...clear, connectionState: "connected", stale: true }))).not.toContain("all clear");
+    expect(text(r.attention({ ...clear, connectionState: "error" }))).not.toContain("all clear");
   });
 
-  it("truncates sessions beyond display limit", () => {
-    const sessions = Array.from(
-      { length: SESSION_DISPLAY_LIMIT + 5 },
-      (_, i) => ({
-        key: `s-${i}`,
-        agentId: "ceo",
-        displayName: `Session ${i}`,
-      }),
-    );
-    const state = { ...baseState, sessions };
-    const html = renderSessionRows(state as unknown as DashboardState);
-    expect(html).toContain("Session 0");
-    expect(html).toContain("Session 49");
-    expect(html).toContain("and 5 more");
+  it("link every problem to a panel that exists", () => {
+    const ids = PANELS.map((panel) => panel.id);
+    for (const panel of Object.values(r.AREA_PANEL)) expect(ids).toContain(panel);
+    expect(text(r.attention(state))).toMatch(/^2 errors, 3 warnings/);
+    expect(r.attention(state).toString()).toContain('<a href="/#panel-jobs">');
   });
 
-  // --- renderModelRows ---
-
-  it("renders model rows with provider, context window, and input types", () => {
-    const state = {
-      ...baseState,
-      models: [
-        {
-          id: "ollama-cloud/qwen3.5:cloud",
-          name: "qwen3.5:cloud",
-          provider: "ollama-cloud",
-          contextWindow: 128000,
-          input: ["text"],
-        },
-        {
-          id: "openai/gpt-5.3-codex",
-          name: "gpt-5.3-codex",
-          provider: "openai",
-          contextWindow: 256000,
-        },
-      ],
-    };
-
-    const html = renderModelRows(state as unknown as DashboardState);
-    expect(html).toContain("qwen3.5:cloud");
-    expect(html).toContain("ollama-cloud");
-    expect(html).toContain("ctx:128k");
-    expect(html).toContain("text");
-    expect(html).toContain("gpt-5.3-codex");
-    expect(html).toContain("openai");
-    expect(html).toContain("ctx:256k");
+  it("show recent runs, session errors, costs and backups", () => {
+    expect(r.jobs(state, true).toString().match(/class="run-failed"/g)).toHaveLength(5);
+    expect(text(r.jobs(state, true))).toContain("4/15 failed");
+    expect(text(r.sessions(state))).toMatch(/waiting on subagents.*timed out after 600s/);
+    expect(text(r.breakdown(state))).toContain("Incident: email channel 24% $14.20 · 26M");
+    expect(text(r.backups(state))).toMatch(/workspace git ● ok 5h ago 50 MB 24h in 18h/);
+    expect(text(r.host(state))).toMatch(/Load trend 5h.*Disk trend 5h/);
   });
 
-  it("renders empty-state message when models list is empty", () => {
-    const html = renderModelRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No models loaded.");
+  it("show queue states", () => {
+    const lanes = [
+      { lane: "a", active: 0, queued: 0, draining: true }, { lane: "b", active: 0, queued: 2, draining: false }, { lane: "c", active: 0, queued: 1, draining: false, blockedBy: "a" }, { lane: "d", active: 0, queued: 0, draining: false },
+    ];
+    const out = text(r.queues({ ...state, lanes }));
+    for (const word of ["draining", "waiting", "full", "idle"]) expect(out).toContain(word);
   });
 
-  // --- renderHealthRows ---
-
-  it("renders health rows with overall status and channel probes", () => {
-    const state = {
-      ...baseState,
-      health: {
-        ok: true,
-        ts: 1712345678000,
-        durationMs: 450,
-        channels: {
-          discord: {
-            configured: true,
-            running: false,
-            probe: { ok: true, elapsedMs: 120, bot: { username: "TestBot" } },
-          },
-        },
-        channelOrder: ["discord"],
-        channelLabels: { discord: "Discord" },
-      },
-    };
-
-    const html = renderHealthRows(state as unknown as DashboardState);
-    expect(html).toContain("Overall");
-    expect(html).toContain("healthy");
-    expect(html).toContain("450ms");
-    expect(html).toContain("Discord");
-    expect(html).toContain("probe ok");
-    expect(html).toContain("120ms");
-    expect(html).toContain("bot:TestBot");
-    expect(html).toContain("stopped");
+  it("list every account of a multi-account channel", () => {
+    const accounts = { discord: [{ id: "one", up: true, reconnectAttempts: 0 }, { id: "two", up: false, reconnectAttempts: 2 }] };
+    const out = text(r.channels({ ...state, channels: { accounts, issues: [] } }, true));
+    expect(out).toMatch(/one.*up.*two.*down retry 2/);
   });
 
-  it("renders unhealthy status for failed health check", () => {
-    const state = {
-      ...baseState,
-      health: { ok: false, ts: 0 },
-    };
-
-    const html = renderHealthRows(state as unknown as DashboardState);
-    expect(html).toContain("unhealthy");
-    expect(html).toContain("status-error");
+  it("filter the activity feed", () => {
+    const events = [{ event: "tick", detail: "", seq: 1, receivedAt: 1 }, { event: "cron", detail: "name x", seq: 2, receivedAt: 1 }];
+    expect(text(r.feed({ ...state, events }, true, new Set(["jobs"] as const)))).toMatch(/cron name x$/);
+    expect(text(r.feed({ ...state, events }, true, new Set()))).toBe("No events match these filters.");
   });
-
-  it("renders empty-state message when health is null", () => {
-    const html = renderHealthRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No health data loaded.");
-  });
-
-  // --- renderStatusRows ---
-
-  it("renders status rows with runtime version, tasks, and audit", () => {
-    const state = {
-      ...baseState,
-      status: {
-        ok: true,
-        runtimeVersion: "2026.4.5",
-        tasks: {
-          total: 1487,
-          active: 109,
-          terminal: 1378,
-          failures: 19,
-          byStatus: {},
-          byRuntime: { cli: 1381, cron: 33 },
-        },
-        taskAudit: { total: 146, warnings: 37, errors: 109, byCode: {} },
-        channelSummary: ["Discord: configured"],
-        sessions: {
-          count: 102,
-          byAgent: [
-            { agentId: "ceo", count: 30 },
-            { agentId: "ops", count: 72 },
-          ],
-        },
-      },
-    };
-
-    const html = renderStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("2026.4.5");
-    expect(html).toContain("total:1487");
-    expect(html).toContain("active:109");
-    expect(html).toContain("fail:19");
-    expect(html).toContain("cli:1381");
-    expect(html).toContain("cron:33");
-    expect(html).toContain("warnings:37 errors:109");
-    expect(html).toContain("Discord: configured");
-    expect(html).toContain("total:102");
-    expect(html).toContain("ceo:30");
-    expect(html).toContain("ops:72");
-  });
-
-  it("renders empty-state message when status is null", () => {
-    const html = renderStatusRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No status data loaded.");
-  });
-
-  it("renders status with zero failures in muted style", () => {
-    const state = {
-      ...baseState,
-      status: {
-        ok: true,
-        tasks: {
-          total: 100,
-          active: 5,
-          terminal: 95,
-          failures: 0,
-          byStatus: {},
-          byRuntime: {},
-        },
-      },
-    };
-
-    const html = renderStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("text-terminal-muted");
-    expect(html).toContain("fail:0");
-  });
-
-  // --- renderPresenceRows ---
-
-  it("renders presence rows with host, mode, platform, and version", () => {
-    const state = {
-      ...baseState,
-      presence: [
-        {
-          ts: Date.now() - 5_000,
-          host: "workstation-a",
-          mode: "webchat",
-          platform: "linux",
-          version: "0.16.0",
-          reason: "connect",
-        },
-        {
-          ts: Date.now() - 120_000,
-          host: "phone-b",
-          mode: "cli",
-          platform: "darwin",
-        },
-      ],
-    };
-
-    const html = renderPresenceRows(state as unknown as DashboardState);
-    expect(html).toContain("workstation-a");
-    expect(html).toContain("webchat");
-    expect(html).toContain("linux");
-    expect(html).toContain("v0.16.0");
-    expect(html).toContain("connect");
-    expect(html).toContain("phone-b");
-    expect(html).toContain("cli");
-    expect(html).toContain("darwin");
-  });
-
-  it("renders empty-state message when presence list is empty", () => {
-    const html = renderPresenceRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No connected clients.");
-  });
-
-  it('renders "unknown" for presence entries without host', () => {
-    const state = {
-      ...baseState,
-      presence: [{ ts: 0 }],
-    };
-
-    const html = renderPresenceRows(state as unknown as DashboardState);
-    expect(html).toContain("unknown");
-  });
-
-  // --- renderUsageCostRows ---
-
-  it("renders usage cost rows with totals and daily breakdown", () => {
-    const state = {
-      ...baseState,
-      usageCost: {
-        updatedAt: 1712345678000,
-        days: 31,
-        daily: [
-          {
-            date: "2026-03-31",
-            input: 500,
-            output: 100,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 600,
-            totalCost: 0,
-          },
-          {
-            date: "2026-04-01",
-            input: 1000,
-            output: 200,
-            cacheRead: 50,
-            cacheWrite: 10,
-            totalTokens: 1260,
-            totalCost: 0.01,
-          },
-        ],
-        totals: {
-          input: 30_254_423,
-          output: 132_432,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 30_386_855,
-          totalCost: 0,
-        },
-      },
-    };
-
-    const html = renderUsageCostRows(state as unknown as DashboardState);
-    expect(html).toContain("Total");
-    expect(html).toContain("in:30.3M");
-    expect(html).toContain("out:132.4k");
-    expect(html).toContain("tokens:30.4M");
-    // Daily rows (most recent first)
-    expect(html).toContain("2026-04-01");
-  });
-
-  it("renders usage.status provider quota summaries", () => {
-    const state = {
-      ...baseState,
-      usageStatus: {
-        updatedAt: 1712345678000,
-        providers: [
-          {
-            provider: "openai",
-            status: "ok",
-            used: 1200,
-            limit: 10000,
-            remaining: 8800,
-            resetAt: Date.now() - 60_000,
-          },
-        ],
-      },
-    };
-
-    const html = renderUsageCostRows(state as unknown as DashboardState);
-    expect(html).toContain("openai");
-    expect(html).toContain("used:1.2k");
-    expect(html).toContain("remaining:8.8k");
-  });
-
-  it("renders empty-state when usage cost is null", () => {
-    const html = renderUsageCostRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No usage data loaded.");
-  });
-
-  it("renders cost when totalCost is non-zero", () => {
-    const state = {
-      ...baseState,
-      usageCost: {
-        updatedAt: 0,
-        days: 1,
-        daily: [],
-        totals: {
-          input: 1000,
-          output: 200,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 1200,
-          totalCost: 5.42,
-        },
-      },
-    };
-
-    const html = renderUsageCostRows(state as unknown as DashboardState);
-    expect(html).toContain("cost:$5.42");
-  });
-
-  // --- renderToolCatalogRows ---
-
-  it("renders tool catalog rows with groups and tool names", () => {
-    const state = {
-      ...baseState,
-      toolsCatalog: {
-        agentId: "ceo",
-        profiles: [{ id: "default", label: "Default" }],
-        groups: [
-          {
-            id: "fs",
-            label: "Files",
-            source: "core",
-            tools: [
-              {
-                id: "read",
-                label: "Read File",
-                description: "Read a file",
-                source: "core",
-              },
-              {
-                id: "write",
-                label: "Write File",
-                description: "Write a file",
-                source: "core",
-              },
-            ],
-          },
-        ],
-      },
-    };
-
-    const html = renderToolCatalogRows(state as unknown as DashboardState);
-    expect(html).toContain("Files");
-    expect(html).toContain("2 tools");
-    expect(html).toContain("core");
-    expect(html).toContain("Read File");
-    expect(html).toContain("Write File");
-  });
-
-  it("renders empty-state when tool catalog is null", () => {
-    const html = renderToolCatalogRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No tool catalog loaded.");
-  });
-
-  // --- renderSkillsRows ---
-
-  it("renders skills rows with eligibility badges", () => {
-    const state = {
-      ...baseState,
-      skillsStatus: {
-        workspaceDir: "/home/user/project",
-        managedSkillsDir: "/home/user/.openclaw/skills",
-        skills: [
-          {
-            name: "git",
-            description: "Git ops",
-            source: "bundled",
-            bundled: true,
-            emoji: "🔧",
-            always: true,
-            disabled: false,
-            eligible: true,
-            missing: { bins: [], env: [] },
-          },
-          {
-            name: "docker",
-            description: "Docker ops",
-            source: "community",
-            bundled: false,
-            eligible: false,
-            disabled: false,
-            always: false,
-            missing: { bins: ["docker"], env: [] },
-          },
-          {
-            name: "disabled-skill",
-            description: "Nope",
-            source: "custom",
-            bundled: false,
-            eligible: true,
-            disabled: true,
-            always: false,
-            missing: { bins: [], env: [] },
-          },
-        ],
-      },
-    };
-
-    const html = renderSkillsRows(state as unknown as DashboardState);
-    expect(html).toContain("Skills");
-    expect(html).toContain("2/3 eligible");
-    expect(html).toContain("🔧");
-    expect(html).toContain("git");
-    expect(html).toContain("eligible");
-    expect(html).toContain("always");
-    expect(html).toContain("disabled");
-    // docker is not eligible and not always, so it should not appear as a row
-    expect(html).not.toContain("docker");
-  });
-
-  it("renders empty-state when skills status is null", () => {
-    const html = renderSkillsRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No skills data loaded.");
-  });
-
-  // --- renderChannelsStatusRows ---
-
-  it("renders channel status rows with account connectivity", () => {
-    const state = {
-      ...baseState,
-      channelsStatus: {
-        ts: 1712345678000,
-        channelOrder: ["discord"],
-        channelLabels: { discord: "Discord" },
-        channels: {
-          discord: {
-            configured: true,
-            running: true,
-            lastStartAt: 1712345000000,
-            lastStopAt: null,
-            lastError: null,
-          },
-        },
-        channelAccounts: {
-          discord: [
-            {
-              accountId: "main",
-              enabled: true,
-              configured: true,
-              running: true,
-              connected: true,
-              lastInboundAt: Date.now() - 5000,
-              lastOutboundAt: Date.now() - 10000,
-              reconnectAttempts: 0,
-              bot: { id: "123", username: "ClawBot" },
-              lastStartAt: null,
-              lastStopAt: null,
-              lastError: null,
-            },
-          ],
-        },
-      },
-    };
-
-    const html = renderChannelsStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("Discord");
-    expect(html).toContain("connected");
-    expect(html).toContain("bot:ClawBot");
-  });
-
-  it("renders channel status with error detail", () => {
-    const state = {
-      ...baseState,
-      channelsStatus: {
-        ts: 0,
-        channelOrder: ["slack"],
-        channelLabels: { slack: "Slack" },
-        channels: {
-          slack: {
-            configured: true,
-            running: false,
-            lastStartAt: null,
-            lastStopAt: null,
-            lastError: null,
-          },
-        },
-        channelAccounts: {
-          slack: [
-            {
-              accountId: "default",
-              enabled: true,
-              configured: true,
-              running: false,
-              connected: false,
-              lastInboundAt: null,
-              lastOutboundAt: null,
-              reconnectAttempts: 3,
-              lastStartAt: null,
-              lastStopAt: null,
-              lastError: "Token expired",
-            },
-          ],
-        },
-      },
-    };
-
-    const html = renderChannelsStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("Slack");
-    expect(html).toContain("disconnected");
-    expect(html).toContain("retries:3");
-    expect(html).toContain("Token expired");
-  });
-
-  it("renders empty-state when channels status is null", () => {
-    const html = renderChannelsStatusRows(
-      baseState as unknown as DashboardState,
-    );
-    expect(html).toContain("No channel status loaded.");
-  });
-
-  // --- renderCronSchedulerRows ---
-
-  it("renders cron scheduler overview with enabled state and job count", () => {
-    const state = {
-      ...baseState,
-      cronScheduler: {
-        enabled: true,
-        jobs: 7,
-        nextWakeAtMs: Date.now() + 60000,
-      },
-    };
-
-    const html = renderCronSchedulerRows(state as unknown as DashboardState);
-    expect(html).toContain("Scheduler");
-    expect(html).toContain("enabled");
-    expect(html).toContain("7 jobs");
-  });
-
-  it("renders disabled scheduler status", () => {
-    const state = {
-      ...baseState,
-      cronScheduler: { enabled: false, jobs: 0, nextWakeAtMs: null },
-    };
-
-    const html = renderCronSchedulerRows(state as unknown as DashboardState);
-    expect(html).toContain("disabled");
-    expect(html).toContain("no next wake");
-  });
-
-  it("renders empty-state when cron scheduler is null", () => {
-    const html = renderCronSchedulerRows(
-      baseState as unknown as DashboardState,
-    );
-    expect(html).toContain("No scheduler status loaded.");
-  });
-
-  // --- renderMemoryStatusRows ---
-
-  it("renders memory status with embedding and dreaming phases", () => {
-    const state = {
-      ...baseState,
-      memoryStatus: {
-        agentId: "ceo",
-        provider: "ollama-cloud",
-        embedding: { ok: true },
-        dreaming: {
-          enabled: true,
-          phases: {
-            light: { enabled: true, cron: "*/5 * * * *" },
-            deep: { enabled: false, cron: "0 3 * * *" },
-          },
-          shortTermCount: 42,
-          recallSignalCount: 15,
-          totalSignalCount: 200,
-          promotedTotal: 50,
-          promotedToday: 3,
-        },
-      },
-    };
-
-    const html = renderMemoryStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("Embedding");
-    expect(html).toContain("agent:ceo");
-    expect(html).toContain("provider:ollama-cloud");
-    expect(html).toContain("Dreaming");
-    expect(html).toContain("signals:200");
-    expect(html).toContain("promoted:50");
-    expect(html).toContain("today:3");
-    expect(html).toContain("light");
-    expect(html).toContain("deep");
-    expect(html).toContain("*/5 * * * *");
-  });
-
-  it("renders embedding failure status", () => {
-    const state = {
-      ...baseState,
-      memoryStatus: {
-        agentId: "ops",
-        provider: "",
-        embedding: { ok: false },
-        dreaming: {
-          enabled: false,
-          phases: {},
-          shortTermCount: 0,
-          recallSignalCount: 0,
-          totalSignalCount: 0,
-          promotedTotal: 0,
-          promotedToday: 0,
-        },
-      },
-    };
-
-    const html = renderMemoryStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("status-error");
-    expect(html).toContain("fail");
-  });
-
-  it("renders empty-state when memory status is null", () => {
-    const html = renderMemoryStatusRows(baseState as unknown as DashboardState);
-    expect(html).toContain("No memory status loaded.");
-  });
-
-  // --- renderConfigRows ---
-
-
-
-
-  // --- renderPermissionActivityRows ---
-
-
-
-
-
-  // --- renderToolExecutionRows ---
-
-
-
-
-
-
-  // --- renderFileTrackingRows ---
-
-
-
-
-
-
-  // --- renderSessionDetailRows ---
-
-
-
-
-
-  // --- Coverage gap: channel status with zero accounts (lines 608-609) ---
-
-  it('renders channel with no accounts showing "no accounts" label', () => {
-    const state = {
-      ...baseState,
-      channelsStatus: {
-        ts: 0,
-        channelOrder: ["telegram"],
-        channelLabels: { telegram: "Telegram" },
-        channels: {
-          telegram: {
-            configured: true,
-            running: true,
-            lastStartAt: null,
-            lastStopAt: null,
-            lastError: null,
-          },
-        },
-        channelAccounts: { telegram: [] },
-      },
-    };
-
-    const html = renderChannelsStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("Telegram");
-    expect(html).toContain("running");
-    expect(html).toContain("no accounts");
-  });
-
-  it('renders channel with missing accounts key as "no accounts"', () => {
-    const state = {
-      ...baseState,
-      channelsStatus: {
-        ts: 0,
-        channelOrder: ["irc"],
-        channelLabels: { irc: "IRC" },
-        channels: {
-          irc: {
-            configured: true,
-            running: false,
-            lastStartAt: null,
-            lastStopAt: null,
-            lastError: null,
-          },
-        },
-        channelAccounts: {},
-      },
-    };
-
-    const html = renderChannelsStatusRows(state as unknown as DashboardState);
-    expect(html).toContain("IRC");
-    expect(html).toContain("stopped");
-    expect(html).toContain("no accounts");
-  });
-
-  // --- Coverage gap: file tracking with >20 files overflow (line 879) ---
-
-
-  // --- Agent progress cards (gateway >= 2026.9) ---
-
-
-
-  // --- Phase 3 panels (gateway >= 2026.9, method-gated) ---
-
-  describe("normalizeUsageTimeseries + renderUsageTimeseriesRows", () => {
-    it("normalizes ts/tokens/cost with date fallback and malformed skip", () => {
-      const buckets = normalizeUsageTimeseries({
-        timeseries: [
-          { ts: "2026-09-14", tokens: 1200, cost: 0.5 },
-          { date: "2026-09-13" },
-          "garbage",
-        ],
-      });
-      expect(buckets).toHaveLength(2);
-      expect(buckets[0]).toEqual({ ts: "2026-09-14", tokens: 1200, cost: 0.5 });
-      expect(buckets[1]?.ts).toBe("2026-09-13");
-    });
-
-    it("renders newest-last, capped at 30 with overflow note", () => {
-      const many = Array.from({ length: 35 }, (_, i) => ({
-        ts: `d-${i}`,
-        tokens: i,
-        cost: i,
-      }));
-      const html = renderUsageTimeseriesRows(many);
-      expect(html).toContain("oldest 5 buckets hidden");
-      expect(html).not.toContain("d-0<");
-    });
-
-    it("renders empty state for null", () => {
-      expect(renderUsageTimeseriesRows(null)).toContain(
-        "No usage timeseries data loaded.",
-      );
-    });
-  });
-
-  describe("normalizeNodeFleet + renderNodeFleetRows", () => {
-    it("normalizes nodes with hostStats", () => {
-      const nodes = normalizeNodeFleet({
-        nodes: [
-          {
-            nodeId: "n1",
-            name: "harbor",
-            platform: "linux",
-            version: "2026.9.4",
-            connected: true,
-            hostStats: {
-              cpuCount: 16,
-              memoryTotalBytes: 32_000_000_000,
-              memoryFreeBytes: 16_000_000_000,
-            },
-          },
-          { name: "atlas", connected: false },
-        ],
-      });
-      expect(nodes).toHaveLength(2);
-      expect(nodes[0]?.hostStats).toBeDefined();
-      expect(nodes[1]?.connected).toBe(false);
-    });
-
-    it("renders connected/offline badges and memory detail", () => {
-      const html = renderNodeFleetRows([
-        {
-          nodeId: "n1",
-          name: "harbor",
-          platform: "linux",
-          connected: true,
-          hostStats: {
-            cpuCount: 16,
-            memoryTotalBytes: 32_000_000_000,
-            memoryFreeBytes: 16_000_000_000,
-          },
-        },
-      ]);
-      expect(html).toContain("harbor");
-      expect(html).toContain("connected");
-      expect(html).toContain("mem:");
-      expect(html).toContain("cpus: 16");
-    });
-
-    it("renders empty state for null", () => {
-      expect(renderNodeFleetRows(null)).toContain("No node fleet data loaded.");
-    });
-  });
-
-
-  describe("normalizeAuditTimeline + renderAuditTimelineRows", () => {
-    it("normalizes entries with actor fallback and outcome", () => {
-      const rows = normalizeAuditTimeline({
-        activity: [
-          {
-            ts: "t1",
-            agentId: "ceo",
-            action: "merge",
-            target: "PR #93",
-            outcome: "ok",
-          },
-          { ts: "t2", action: "deploy" },
-        ],
-      });
-      expect(rows).toHaveLength(2);
-      expect(rows[0]?.actor).toBe("ceo");
-      expect(rows[0]?.target).toBe("PR #93");
-      expect(rows[1]?.actor).toBeUndefined();
-    });
-
-    it("renders timeline with outcome badge and target detail", () => {
-      const html = renderAuditTimelineRows([
-        { ts: "t1", actor: "ceo", action: "merge", outcome: "ok" },
-      ]);
-      expect(html).toContain("merge");
-      expect(html).toContain("ok");
-    });
-
-    it("renders empty state for null", () => {
-      expect(renderAuditTimelineRows(null)).toContain("No audit data loaded.");
-    });
-  });
-
-
-  describe("normalizeSkillProposals + renderSkillProposalRows", () => {
-    it("normalizes proposals with verdict fallback and unknown status", () => {
-      const proposals = normalizeSkillProposals({
-        proposals: [
-          { id: "p1", status: "pending", author: "pfy", verdict: "clean" },
-          { name: "p2", status: "weird", securityVerdict: "flagged" },
-        ],
-      });
-      expect(proposals).toHaveLength(2);
-      expect(proposals[0]).toEqual({
-        id: "p1",
-        status: "pending",
-        author: "pfy",
-        verdict: "clean",
-      });
-      expect(proposals[1]?.status).toBe("unknown");
-      expect(proposals[1]?.verdict).toBe("flagged");
-    });
-
-    it("renders proposals with status badges", () => {
-      const html = renderSkillProposalRows([
-        { id: "p1", status: "pending", author: "pfy" },
-      ]);
-      expect(html).toContain("p1");
-      expect(html).toContain("pending");
-    });
-
-    it("renders empty state for null and for empty queue", () => {
-      expect(renderSkillProposalRows(null)).toContain(
-        "No skill proposals loaded.",
-      );
-      expect(renderSkillProposalRows([])).toContain(
-        "No pending skill proposals.",
-      );
-    });
-  });
-
-  describe("formatBytesToGb boundary branches", () => {
-    it("formats small values with one decimal, large rounded, invalid as n/a", async () => {
-      const { formatBytesToGb } = await import("./adapters");
-      expect(formatBytesToGb(500_000_000)).toBe("0.5GB");
-      expect(formatBytesToGb(150_000_000_000)).toBe("150GB");
-      expect(formatBytesToGb(-1)).toBe("n/a");
-      expect(formatBytesToGb("x")).toBe("n/a");
-      expect(formatBytesToGb(Number.NaN)).toBe("n/a");
-    });
-  });
-
 });

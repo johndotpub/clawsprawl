@@ -10,11 +10,12 @@ const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 export default defineConfig({
   site: process.env.PUBLIC_SITE_URL ?? 'http://localhost:4321',
   output: 'server',
-  adapter: node({ mode: 'standalone' }),
+  // The only request body is a login token. The default limit is 1 GB.
+  adapter: node({ mode: 'standalone', bodySizeLimit: 16 * 1024 }),
   vite: {
     plugins: [tailwindcss()],
     build: {
-      // Never inline assets. The CSP in Base.astro is `script-src 'self'` and
+      // Never inline assets. The CSP in middleware.ts is `script-src 'self'` and
       // `font-src 'self'`, so Vite's default inlining (inline <script> tags,
       // data: font URIs under 4 KiB) was silently blocked in production: the
       // theme switcher was dead and bundled fonts never loaded. Serving every

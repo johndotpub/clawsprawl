@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import {
   checkAuthRateLimit,
+  clearAuthFailures,
   clearPrivateViewSession,
   getAccessConfig,
   getAccessState,
@@ -73,6 +74,7 @@ export const POST: APIRoute = async (context) => {
     });
   }
 
+  clearAuthFailures(clientIp);
   setPrivateViewSession(cookies);
   const expiresInSeconds = getAccessConfig().sessionMaxAgeHours * 3600;
   return new Response(JSON.stringify({ ok: true, expiresInSeconds }), {

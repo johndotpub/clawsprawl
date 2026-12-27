@@ -6,7 +6,6 @@ import {
   createRequestIdGenerator,
   isConnectChallenge,
   isEventFrame,
-  isRequestFrame,
   isResponseFrame,
   parseMessage,
   PROTOCOL_VERSION,
@@ -280,20 +279,6 @@ describe("gateway protocol helpers", () => {
     expect(isEventFrame({ event: "heartbeat", payload: {} })).toBe(false);
     expect(isEventFrame(null)).toBe(false);
     expect(isEventFrame("string")).toBe(false);
-  });
-
-  // --- isRequestFrame ---
-
-  it("detects request frames by type discriminator", () => {
-    expect(isRequestFrame({ type: "req", id: "cs-1", method: "status" })).toBe(
-      true,
-    );
-  });
-
-  it("rejects non-request frames", () => {
-    expect(isRequestFrame({ type: "res", id: "x", ok: true })).toBe(false);
-    expect(isRequestFrame({ type: "event", event: "tick" })).toBe(false);
-    expect(isRequestFrame(null)).toBe(false);
   });
 
   // --- isConnectChallenge ---

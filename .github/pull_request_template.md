@@ -1,16 +1,11 @@
 ## Summary
 
-- 
+-
 
-## Validation
+## Checks
 
 - [ ] `npm run qa:strict`
-- [ ] `npm run test:e2e` (if UI/runtime changes)
-- [ ] Live gateway checks updated (if `tests/e2e/live-gateway.spec.ts` behavior changed)
-
-## Docs
-
-- [ ] `docs/technical-design-plan.md` updated (if architecture/phase changed)
-- [ ] `CHANGELOG.md` updated (if release-notable)
-- [ ] `docs/deployment-guide.md` updated (if setup/deploy/runtime commands changed)
-- [ ] `docs/operations-runbook.md` updated (if incident handling/recovery flow changed)
+- [ ] `npm run test:e2e` (browser or server start changes)
+- [ ] Checked against a running gateway (new or changed gateway reads)
+- [ ] `CHANGELOG.md` and docs updated
+- [ ] `npm run docs:screenshots` (UI changes)

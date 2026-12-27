@@ -28,10 +28,8 @@ body:
     attributes:
       label: Logs (redacted)
       render: shell
-  - type: checkboxes
-    id: checks
+  - type: input
+    id: versions
     attributes:
-      label: Verification
-      options:
-        - label: I ran `npm run test`
-        - label: I ran `npm run build`
+      label: ClawSprawl and OpenClaw versions
+      placeholder: ClawSprawl 0.70.0, OpenClaw 2026.12.21

@@ -1,18 +1,7 @@
 import type { APIRoute } from 'astro';
 import { buildPublicSnapshot } from '../../../lib/dashboard/public-private';
-import { getServerService, initializeService } from '../../../lib/gateway/server-service';
+import { initializeService } from '../../../lib/gateway/server-service';
+import { json } from '../../../lib/server/responses';
 
-/** GET /api/public/dashboard.json — return public-safe cached dashboard snapshot. */
-export const GET: APIRoute = async () => {
-  const service = getServerService();
-  await initializeService();
-
-  // The status-page allowlist, serialized as-is: nothing else may be added.
-  return new Response(JSON.stringify(buildPublicSnapshot(service.getSnapshot())), {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
-    },
-  });
-};
+/** GET /api/public/dashboard.json: the status-page allowlist, serialized as-is. */
+export const GET: APIRoute = async () => json(buildPublicSnapshot((await initializeService()).getSnapshot()));

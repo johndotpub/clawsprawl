@@ -1,84 +1,27 @@
 import type { APIRoute } from 'astro';
-import { createPrivateAuthRequiredResponse, hasPrivateViewSession, isPrivateRouteAllowed } from '../../../lib/auth/access';
-import { buildPrivateEvent } from '../../../lib/dashboard/public-private';
-import { getServerService, initializeService } from '../../../lib/gateway/server-service';
+import { createPrivateAuthRequiredResponse, isPrivateRouteAllowed } from '../../../lib/auth/access';
+import { initializeService } from '../../../lib/gateway/server-service';
+import type { FeedEvent } from '../../../lib/dashboard/events';
+import { sse } from '../../../lib/server/responses';
 
-const KEEPALIVE_INTERVAL_MS = 30_000;
-
-/** GET /api/private/events — authenticated SSE stream with private realtime events. */
+/** GET /api/private/events: live gateway events plus snapshot invalidations. */
 export const GET: APIRoute = async ({ cookies }) => {
-  if (!isPrivateRouteAllowed(cookies)) {
-    return createPrivateAuthRequiredResponse();
-  }
-
-  const service = getServerService();
-  await initializeService();
-
-  let cleanup: (() => void) | undefined;
-
-  const stream = new ReadableStream({
-    start(controller) {
-      const encoder = new TextEncoder();
-
-      const send = (event: string, data: unknown): void => {
-        try {
-          controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-        } catch {
-          /* Stream closed */
-        }
-      };
-
-      const unsubscribe = service.onEvent((event) => {
-        const payload = buildPrivateEvent(event);
-        send('gateway-event', {
-          event: payload.event,
-          payload: payload.payload,
-          seq: (payload as unknown as Record<string, unknown>).seq,
-        });
-      });
-
-      const unsubscribeSnapshot = service.onSnapshotUpdated(() => {
-        send('snapshot-updated', {
-          connectionState: service.connectionState,
-          ts: Date.now(),
-        });
-      });
-
-      const keepalive = setInterval(() => {
-        send('ping', { ts: Date.now() });
-      }, KEEPALIVE_INTERVAL_MS);
-
-      const sessionCheck = setInterval(() => {
-        if (!hasPrivateViewSession(cookies)) {
-          cleanup?.();
-          controller.close();
-        }
-      }, 60_000);
-
-      send('snapshot-updated', {
-        connectionState: service.connectionState,
-        ts: Date.now(),
-      });
-      controller.enqueue(encoder.encode(': connected\n\n'));
-
-      cleanup = (): void => {
-        unsubscribe();
-        unsubscribeSnapshot();
-        clearInterval(keepalive);
-        clearInterval(sessionCheck);
+  if (!isPrivateRouteAllowed(cookies)) return createPrivateAuthRequiredResponse();
+  const service = await initializeService();
+  return sse(
+    (send) => {
+      const forward = (event: FeedEvent) => send('gateway-event', event);
+      const notify = () => send('snapshot-updated', { ts: Date.now() });
+      // Replay the buffer so the feed is useful from the first paint.
+      service.recentEvents().forEach(forward);
+      notify();
+      const offEvent = service.onEvent(forward);
+      const offSnapshot = service.onSnapshotUpdated(notify);
+      return () => {
+        offEvent();
+        offSnapshot();
       };
     },
-    cancel() {
-      cleanup?.();
-    },
-  });
-
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'X-Accel-Buffering': 'no',
-    },
-  });
+    () => isPrivateRouteAllowed(cookies),
+  );
 };

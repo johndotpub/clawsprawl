@@ -2,8 +2,8 @@
 
 /*
  * Design system
- * - Color: only the 10 --color-terminal-* tokens (themes override them at
- *   runtime). Every tint is derived with color-mix() so all presets apply
+ * - Color: only the --color-terminal-* tokens, described in
+ *   config/themes/types.ts. Green, amber and error mean status, nothing else. Every tint is derived with color-mix() so all presets apply
  *   fully; never hard-code a preset's RGB here.
  * - Type: sans for headings/prose, mono for data. Numbers are tabular.
  * - Spacing: 4 / 8 / 12 / 16 / 24 / 32 px. Status color appears only on
@@ -16,9 +16,10 @@
   --color-terminal-border: #2a2a2a;
   --color-terminal-text: #e6e6e6;
   --color-terminal-muted: #9a9a9a;
+  --color-terminal-accent: #00ff41;
+  --color-terminal-cyan: #00d4ff;
   --color-terminal-green: #00ff41;
   --color-terminal-amber: #ffb000;
-  --color-terminal-cyan: #00d4ff;
   --color-terminal-error: #ff4d4f;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
@@ -32,7 +33,7 @@ html {
 body {
   background:
     radial-gradient(circle at 15% -10%, color-mix(in srgb, var(--color-terminal-cyan) 7%, transparent), transparent 45%),
-    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--color-terminal-green) 6%, transparent), transparent 40%),
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--color-terminal-accent) 6%, transparent), transparent 40%),
     var(--color-terminal-bg);
   background-attachment: fixed;
   color: var(--color-terminal-text);
@@ -62,9 +63,60 @@ body {
   }
 }
 
-/* ---- Header ---------------------------------------------------------- */
+/* ---- Page ------------------------------------------------------------- */
+
+.page,
+.header-row,
+.section-nav ul {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 2.5vw, 32px);
+}
+
+main.page {
+  padding-block: 24px;
+}
+
+footer.page {
+  padding-block: 8px 32px;
+  font-size: 12px;
+}
+
+footer a {
+  color: var(--color-terminal-cyan);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.dim {
+  color: var(--color-terminal-muted);
+}
+
+.strong {
+  color: var(--color-terminal-text);
+  font-weight: 500;
+}
+
+/* Long error text: two lines, so one stack trace cannot fill a panel. */
+.clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* ---- Header ----------------------------------------------------------- */
 
 .site-header {
+  position: relative;
+  z-index: 50;
+}
+
+/* Only the nav sticks, so small screens keep their height for content. */
+.section-nav {
   position: sticky;
   top: 0;
   z-index: 40;
@@ -73,42 +125,92 @@ body {
   border-bottom: 1px solid var(--color-terminal-border);
 }
 
-.kpi-strip {
+.header-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 16px;
+  gap: 8px 24px;
+  padding-block: 12px 8px;
+}
+
+.brand {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.kpis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+
+.kpis > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* Room for "just now", so the header does not rewrap as the clock ticks. */
+#kpi-updated {
+  min-width: 8ch;
+}
+
+.kpis dt {
+  color: var(--color-terminal-muted);
+  font-family: var(--font-sans);
   font-size: 12px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.section-nav ul {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 .section-nav a {
-  display: inline-block;
+  display: block;
   padding: 8px 12px;
   border-bottom: 2px solid transparent;
   color: var(--color-terminal-muted);
   font-family: var(--font-sans);
-  font-size: 13px;
   white-space: nowrap;
+}
+
+.section-nav li:first-child a {
+  margin-left: -12px;
 }
 
 .section-nav a:hover {
   color: var(--color-terminal-text);
-  border-bottom-color: var(--color-terminal-cyan);
 }
 
-.operator-login {
+.section-nav a[aria-current] {
+  border-bottom-color: var(--color-terminal-accent);
+  color: var(--color-terminal-text);
+}
+
+.login {
   position: relative;
 }
 
-.operator-login > summary {
+.login > summary {
   list-style: none;
 }
 
-.operator-login > summary::-webkit-details-marker {
+.login > summary::-webkit-details-marker {
   display: none;
 }
 
-.operator-login-panel {
+.login form {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
@@ -121,36 +223,60 @@ body {
   background: var(--color-terminal-surface);
 }
 
-/* ---- Sections + panels ------------------------------------------------ */
+/* ---- Sections and panels ---------------------------------------------- */
 
-.dashboard-section {
-  scroll-margin-top: 112px;
+#dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+#dashboard > section {
+  scroll-margin-top: 56px;
 }
 
 .section-title {
   margin-bottom: 12px;
-  color: var(--color-terminal-text);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 18px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .panel-grid {
   display: grid;
-  grid-auto-flow: dense;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  align-items: start;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 1024px) {
   .panel-grid {
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 24px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .panel-md {
+    grid-column: span 2;
+  }
+
+  .panel-lg {
+    grid-column: 1 / -1;
+  }
+
+  /* Operator overview: one tall Gateway beside two stacked panels. */
+  [data-private="true"] #overview .panel-grid {
+    grid-template-rows: auto 1fr;
+  }
+
+  [data-private="true"] [data-panel="gateway"] {
+    grid-row: span 2;
+  }
+
+  [data-private="true"] #panel-gateway {
+    max-height: none;
   }
 }
 
-.terminal-panel {
+.panel {
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--color-terminal-border);
@@ -158,65 +284,306 @@ body {
   background: var(--color-terminal-surface);
 }
 
-.panel-title {
-  color: var(--color-terminal-text);
+.panel h3 {
+  margin-bottom: 8px;
   font-family: var(--font-sans);
   font-size: 14px;
   font-weight: 600;
 }
 
-.locked-panel {
+/* Long panels scroll inside themselves so the page stays scannable. */
+.panel-body {
+  position: relative;
+  max-height: 26rem;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-terminal-border) transparent;
+}
+
+.operator-notice {
   border-style: dashed;
-  background: color-mix(in srgb, var(--color-terminal-surface) 60%, transparent);
 }
 
-.data-list {
-  margin-top: 12px;
-}
-
-.data-list > li + li {
-  border-top: 1px solid var(--color-terminal-border);
-}
-
-.data-row {
-  padding: 8px 0;
-  overflow-wrap: anywhere;
-}
-
-.empty-row {
-  padding: 8px 0;
+.empty {
+  padding-block: 8px;
   color: var(--color-terminal-muted);
 }
 
-.scroll-list {
-  max-height: 22rem;
-  overflow: auto;
+.all-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+/* ---- Content ---------------------------------------------------------- */
+
+.rows > li {
+  padding-block: 8px;
+  border-top: 1px solid var(--color-terminal-border);
+  overflow-wrap: anywhere;
+}
+
+.rows > li:first-child {
+  border-top: 0;
+}
+
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 8px;
+}
+
+.tiles > li {
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--color-terminal-surface-2);
+}
+
+.tiles > li > .strong + .status-badge {
+  float: right;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips > li {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--color-terminal-surface-2);
+}
+
+.facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 6px;
+}
+
+.facts dt {
+  flex: none;
+  color: var(--color-terminal-muted);
+}
+
+.facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+* + .group {
+  margin-top: 16px;
+}
+
+h4 {
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+
+.headline {
+  margin-bottom: 12px;
+  color: var(--color-terminal-muted);
+}
+
+.headline strong {
+  color: var(--color-terminal-text);
+  font-family: var(--font-sans);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.data-table th {
+  position: sticky;
+  top: 0;
+  padding: 4px 12px 6px 0;
+  background: var(--color-terminal-surface);
+  color: var(--color-terminal-muted);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 8px 12px 8px 0;
+  border-top: 1px solid var(--color-terminal-border);
+  overflow-wrap: break-word;
+  vertical-align: top;
+}
+
+/* Names may be long ids: break those anywhere, but keep a readable width. */
+.data-table td:first-child {
+  min-width: 14ch;
+  overflow-wrap: anywhere;
+}
+
+.data-table .num {
+  padding-right: 4px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.data-table .num:not(:last-child) {
+  padding-right: 16px;
+}
+
+@media (max-width: 767px) {
+  .data-table .wide {
+    display: none;
+  }
+}
+
+.feed time {
+  color: var(--color-terminal-muted);
+}
+
+/* Attention items link to the panel behind them. Clear of the sticky nav. */
+.panel-body {
+  scroll-margin-top: 96px;
+}
+
+.rows a:hover {
+  text-decoration: underline;
+}
+
+/* ---- Charts ----------------------------------------------------------- */
+
+.meter {
+  margin-bottom: 12px;
+}
+
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.meter-track {
+  height: 6px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-terminal-border);
+}
+
+.meter-track > div {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--tone, var(--color-terminal-cyan));
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 16px 32px;
 }
 
 .sparkline {
+  display: inline-block;
+  vertical-align: middle;
   width: 120px;
   height: 24px;
   color: var(--color-terminal-cyan);
 }
 
-/* ---- Controls --------------------------------------------------------- */
-
-.status-badge {
+/* Recent runs of a job: short ticks, tall when one failed. */
+.runs {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border: 1px solid;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
 }
 
-.status-badge > [aria-hidden="true"] {
-  font-size: 9px;
+.runs > span {
+  width: 4px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--color-terminal-green);
 }
+
+.runs > .run-failed {
+  height: 14px;
+  background: var(--color-terminal-error);
+}
+
+.runs > .run-undelivered {
+  height: 11px;
+  background: var(--color-terminal-amber);
+}
+
+.runs > .run-skipped {
+  height: 3px;
+  background: var(--color-terminal-muted);
+}
+
+.bars {
+  margin-bottom: 16px;
+}
+
+.bars-plot {
+  display: flex;
+  height: 120px;
+  border-bottom: 1px solid var(--color-terminal-border);
+}
+
+.bar {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 1px;
+}
+
+.bar > div {
+  width: 100%;
+  max-width: 40px;
+  border-radius: 4px 4px 0 0;
+  background: var(--color-terminal-cyan);
+}
+
+.bar:hover > div {
+  background: var(--color-terminal-text);
+}
+
+/* Anchored to the chart, not the bar, so it never leaves the panel. */
+.bar:hover::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--color-terminal-border);
+  border-radius: 4px;
+  background: var(--color-terminal-surface-2);
+  content: attr(data-tip);
+}
+
+.bars figcaption {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 4px;
+  color: var(--color-terminal-muted);
+  font-size: 12px;
+}
+
+/* ---- Controls --------------------------------------------------------- */
 
 .status-ok {
   --tone: var(--color-terminal-green);
@@ -234,92 +601,162 @@ body {
   --tone: var(--color-terminal-muted);
 }
 
-.status-ok,
-.status-warn,
-.status-error,
-.status-muted {
-  color: var(--tone);
-  border-color: color-mix(in srgb, var(--tone) 45%, transparent);
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 4px;
   background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.terminal-button,
-.terminal-input {
+.status-badge > [aria-hidden="true"] {
+  font-size: 9px;
+}
+
+.button,
+.input {
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid color-mix(in srgb, var(--color-terminal-muted) 55%, var(--color-terminal-border));
   border-radius: 6px;
   background: var(--color-terminal-surface-2);
   color: var(--color-terminal-text);
-  font-size: 12px;
-  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.terminal-button {
+/* Some browsers draw the open list with their own light colors. */
+.input option {
+  background: var(--color-terminal-surface-2);
+  color: var(--color-terminal-text);
+}
+
+.button {
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--color-terminal-cyan);
+}
+
+.filters {
+  margin-bottom: 8px;
+}
+
+.filters summary {
+  width: max-content;
   cursor: pointer;
   color: var(--color-terminal-cyan);
 }
 
-.terminal-button:hover {
-  border-color: var(--color-terminal-cyan);
-  background: color-mix(in srgb, var(--color-terminal-cyan) 12%, var(--color-terminal-surface-2));
+.filters fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-block: 8px;
 }
 
-.filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 2px 10px;
-  border: 1px solid var(--color-terminal-border);
-  border-radius: 999px;
-  color: var(--color-terminal-muted);
-}
-
-.filter-chip input {
+.filters input {
   accent-color: var(--color-terminal-cyan);
 }
 
 .banner {
   padding: 8px 16px;
-  border: 1px solid var(--tone);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--tone) 10%, var(--color-terminal-surface));
-  color: var(--tone);
+  background: color-mix(in srgb, var(--color-terminal-amber) 14%, var(--color-terminal-surface));
+  color: var(--color-terminal-amber);
 }
 
-.banner-warn {
-  --tone: var(--color-terminal-amber);
+.skeleton {
+  height: 20px;
+  margin-block: 8px;
+  border-radius: 4px;
+  background: var(--color-terminal-surface-2);
 }
 
-.banner-error {
-  --tone: var(--color-terminal-error);
+.skeleton + .skeleton {
+  width: 60%;
 }
 
-/* ---- Loading ---------------------------------------------------------- */
+/* ---- Wall view (/?wall) ------------------------------------------------ */
 
-.skeleton-row {
-  height: 2rem;
-  margin: 8px 0;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--color-terminal-surface-2), var(--color-terminal-border), var(--color-terminal-surface-2));
-  background-size: 160% 100%;
-  animation: skeleton-pulse 1.1s ease-in-out infinite;
+/* Zoom also scales viewport heights, which would push the page past the screen. */
+.wall,
+.wall > .min-h-screen {
+  height: auto;
+  min-height: 0;
 }
 
-@keyframes skeleton-pulse {
-  from {
-    background-position: 100% 0;
+@media (min-width: 1024px) {
+  /* Agents beside the problems and channels, not below them. */
+  .wall [data-private="true"] [data-panel="agents"] {
+    grid-area: 1 / 3 / span 2 / 4;
   }
+
+  .wall .panel-body {
+    max-height: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .wall {
+    zoom: 1.5;
+  }
+}
+
+@media (min-width: 2560px) {
+  .wall {
+    zoom: 2;
+  }
+}
+
+@media (min-width: 3840px) {
+  .wall {
+    zoom: 3;
+  }
+}
+
+/* On phones the page itself scrolls: no charts hidden in a nested scroller. */
+@media (max-width: 1023px) {
+  #panel-usage,
+  #panel-breakdown {
+    max-height: none;
+  }
+}
+
+/* High contrast mode drops backgrounds, which is all these are made of. */
+@media (forced-colors: active) {
+  .meter-track {
+    border: 1px solid CanvasText;
+  }
+
+  .meter-track > div,
+  .bar > div,
+  .runs > span {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .section-nav a:not([aria-current]) {
+    border-bottom-color: Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .skeleton {
+    animation: pulse 1.2s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes pulse {
   to {
-    background-position: -60% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  .skeleton-row {
-    animation: none !important;
-    transition: none !important;
+    background: var(--color-terminal-border);
   }
 }

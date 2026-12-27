@@ -25,21 +25,11 @@ This repository is published with a clean-room baseline release:
 - `0.67.0`: first tagged release since `0.42.69`. Restores the production and full-tree dependency audit gates to zero, retires the nine-PR Dependabot backlog in one merge, ships the OpenClaw 2026.9 catch-up, and reconciles the version history above.
 - `0.68.0`: security and correctness sweep (dependency advisories, auth rate-limit bypass, badge XSS, gateway reconnect, prod CSP), OpenClaw 2026.11.12 catch-up (`minProtocol` 4), and a redesign around a public status page. Breaking: new public JSON shape.
 
+- `0.70.0`: every read verified against a live OpenClaw 2026.12.21, a problems-first dashboard, and a mock gateway for tests. Breaking: Node 26.15.1, new private JSON shape. There is no 0.69.
+
 ## Release Workflow
 
-1. Update docs and tests.
-2. Update `CHANGELOG.md` with release notes.
-3. Bump `package.json` version.
-4. Run QA sweep:
-
-```sh
-npm run qa:strict
-npm run test:e2e
-```
-
-5. Commit with clear release-focused message.
-6. Tag: `git tag v<version>`.
-7. Publish: push to GitHub and use `publish-gpr.yml` workflow for `@johndotpub/clawsprawl` on GitHub Packages.
+See [Release](docs/deployment-guide.md#release) in the deployment guide.
 
 ## A Version Is A Tag, Not A Heading
 
@@ -53,8 +43,3 @@ Consequences:
 - **If a version is abandoned before tagging, mark it.** Add `> **Not released.**` directly under its heading, or fold the notes into the version that actually shipped.
 - **`validate-tag-version.mjs` only checks tag ↔ `package.json`** at publish time. It cannot detect a CHANGELOG section for a version that never shipped. That check is human.
 - **Use the actual publish date**, not the date the CHANGELOG entry was written. They diverge whenever a release is blocked after its notes land.
-
-## Post-Baseline Governance
-
-- First public baseline push may be direct to `main`.
-- After baseline lands, enable branch protection and PR-only merges for all subsequent changes.

@@ -2,7 +2,7 @@
 paths = [
   "docs/heredoc-api-sourcecode.md"
 ]
-description = "Heredoc examples use placeholder tokens ($VAR, YOUR_...) — not real secrets"
+description = "Placeholder tokens in docs, and in docs since deleted (CI scans history)"
 regexes = [
   "(?i)\\$OPENCLAW_GATEWAY_TOKEN",
   "(?i)YOUR_PRIVATE_TOKEN",
