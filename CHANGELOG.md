@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [0.70.0 «Clear Signal»] - 2026-12-25
+## [0.70.0 «Clear Signal»] - 2026-12-26
 
 _Every gateway read was checked against a live OpenClaw 2026.12.21. Several panels had been reading fields the gateway does not send, so they were empty or wrong. They now work, the dashboard leads with what is broken, and there is less code. The version skips 0.69._
 
